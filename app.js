@@ -133,6 +133,21 @@ const appTitleDisplay = document.getElementById("app-title-display");
 const appDescDisplay = document.getElementById("app-desc-display");
 const themeColorMeta = document.getElementById("theme-color-meta");
 
+const EVENT_PALETTES = {
+    terracotta: { name: "Gala Terracota", accent: "#DE6443", secondary: "#BA6E5B", hover: "#C94E2D", bgMain: "#1A1412", bgCard: "#271E1C", bgHover: "#362925" },
+    gold:       { name: "Oro Champagne", accent: "#C5A059", secondary: "#A47B2C", hover: "#9A7432", bgMain: "#141311", bgCard: "#201E1A", bgHover: "#2C2923" },
+    emerald:    { name: "Esmeralda Hacienda", accent: "#2E9E6B", secondary: "#52B788", hover: "#217A51", bgMain: "#0E1A15", bgCard: "#162821", bgHover: "#20382F" },
+    rose:       { name: "Romance Cuarzo", accent: "#D96B82", secondary: "#B3546A", hover: "#B85066", bgMain: "#1B1316", bgCard: "#291D22", bgHover: "#38282E" },
+    royal:      { name: "Azul Medianoche", accent: "#4A80E8", secondary: "#60A5FA", hover: "#3366CC", bgMain: "#0F1624", bgCard: "#182338", bgHover: "#23324F" },
+    lavender:   { name: "Lavanda Imperial", accent: "#9B6B9E", secondary: "#B88BB8", hover: "#7E5181", bgMain: "#17131A", bgCard: "#241E29", bgHover: "#332A3A" }
+};
+
+let activeVipModalGuest = null;
+const quickPaletteBtn = document.getElementById("quick-palette-btn");
+const quickPaletteBar = document.getElementById("quick-palette-bar");
+const closeQuickPaletteBtn = document.getElementById("close-quick-palette-btn");
+const quickColorPicker = document.getElementById("quick-color-picker");
+
 // PRO QR Generator elements
 const generateQrsBtn = document.getElementById("generate-qrs-btn");
 const qrGenStatusBox = document.getElementById("qr-gen-status-box");
@@ -220,6 +235,7 @@ const i18n = {
         scannerTab: "Escáner",
         toolsTab: "Herramientas Pro",
         guideBtn: "Guía de Uso",
+        eventColorBtn: "Color Evento",
         loadDbTitle: "Cargar Base de Datos",
         loadDbDesc: "Carga tu Excel original de invitados para iniciar el control de asistencia.",
         dropLabel: "Arrastra tu Excel aquí o haz clic para seleccionar",
@@ -256,6 +272,7 @@ const i18n = {
         scannerTab: "Scanner",
         toolsTab: "Pro Tools",
         guideBtn: "User Guide",
+        eventColorBtn: "Event Color",
         loadDbTitle: "Load Database",
         loadDbDesc: "Load your original Excel guest list to start attendance check-in.",
         dropLabel: "Drag and drop your Excel here or click to select",
@@ -294,12 +311,12 @@ const i18n = {
 document.addEventListener("DOMContentLoaded", () => {
     checkAppActivation();
     setupFirebaseSyncIndicator();
+    setupBrandingHandlers();
     loadSavedBranding();
     setupTabs();
     setupFileLoaders();
     setupSearchAndFilters();
     setupCameraOptions();
-    setupBrandingHandlers();
     setupMergeHandlers();
     setupGuideModal();
     
@@ -678,11 +695,116 @@ function setupTabs() {
 }
 
 // Branding & Customization Lógica
-function setupBrandingHandlers() {
-    themeColorPicker.addEventListener("input", (e) => {
-        const color = e.target.value;
-        themeColorCode.textContent = color.toUpperCase();
+function normalizeHex(hex) {
+    if (!hex || typeof hex !== "string") return "#DE6443";
+    let clean = hex.trim().replace(/^#/, "");
+    if (clean.length === 3) {
+        clean = clean.split("").map(c => c + c).join("");
+    }
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#DE6443";
+    return "#" + clean.toUpperCase();
+}
+
+function hexToRgb(hex) {
+    const norm = normalizeHex(hex).slice(1);
+    return {
+        r: parseInt(norm.slice(0, 2), 16),
+        g: parseInt(norm.slice(2, 4), 16),
+        b: parseInt(norm.slice(4, 6), 16)
+    };
+}
+
+function adjustHexBrightness(hex, percent) {
+    const { r, g, b } = hexToRgb(hex);
+    const factor = percent / 100;
+    const adj = (ch) => {
+        const val = factor >= 0 ? ch + (255 - ch) * factor : ch * (1 + factor);
+        return Math.max(0, Math.min(255, Math.round(val)));
+    };
+    const toHex = (n) => n.toString(16).padStart(2, "0").toUpperCase();
+    return `#${toHex(adj(r))}${toHex(adj(g))}${toHex(adj(b))}`;
+}
+
+function hexToRgba(hex, alpha) {
+    const { r, g, b } = hexToRgb(hex);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getContrastForeground(hex) {
+    const { r, g, b } = hexToRgb(hex);
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luminance > 0.62 ? "#1A1412" : "#FFFFFF";
+}
+
+function renderPalettePresetButtons() {
+    const containers = [
+        document.getElementById("pro-palette-presets"),
+        document.getElementById("quick-palette-presets")
+    ].filter(Boolean);
+
+    const buttonsHtml = Object.entries(EVENT_PALETTES).map(([key, pal]) => `
+        <button type="button" class="palette-preset-btn" data-palette="${key}" title="${pal.name} (${pal.accent})">
+            <span class="palette-swatch" style="background: linear-gradient(135deg, ${pal.accent}, ${pal.secondary});"></span>
+            <span>${pal.name}</span>
+        </button>
+    `).join("");
+
+    containers.forEach(container => {
+        container.innerHTML = buttonsHtml;
+        container.querySelectorAll(".palette-preset-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const key = btn.dataset.palette;
+                const pal = EVENT_PALETTES[key];
+                if (!pal) return;
+                localStorage.setItem("pro-event-palette", key);
+                localStorage.setItem("pro-accent-color", pal.accent);
+                applyAccentColor(pal.accent, key);
+            });
+        });
     });
+}
+
+function setupBrandingHandlers() {
+    renderPalettePresetButtons();
+
+    const handleLiveCustomColor = (e) => {
+        const color = normalizeHex(e.target.value);
+        localStorage.setItem("pro-event-palette", "custom");
+        localStorage.setItem("pro-accent-color", color);
+        applyAccentColor(color, "custom");
+    };
+
+    if (themeColorPicker) {
+        themeColorPicker.addEventListener("input", handleLiveCustomColor);
+    }
+    if (quickColorPicker) {
+        quickColorPicker.addEventListener("input", handleLiveCustomColor);
+    }
+
+    if (quickPaletteBtn && quickPaletteBar) {
+        const toggleQuickBar = (forceOpen = null) => {
+            const shouldOpen = forceOpen !== null ? forceOpen : quickPaletteBar.classList.contains("hidden");
+            quickPaletteBar.classList.toggle("hidden", !shouldOpen);
+            quickPaletteBtn.setAttribute("aria-expanded", String(shouldOpen));
+        };
+
+        quickPaletteBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            toggleQuickBar();
+        });
+
+        if (closeQuickPaletteBtn) {
+            closeQuickPaletteBtn.addEventListener("click", () => toggleQuickBar(false));
+        }
+
+        document.addEventListener("click", (e) => {
+            if (!quickPaletteBar.classList.contains("hidden") &&
+                !quickPaletteBar.contains(e.target) &&
+                !quickPaletteBtn.contains(e.target)) {
+                toggleQuickBar(false);
+            }
+        });
+    }
 
     logoFileInput.addEventListener("change", (e) => {
         if (e.target.files.length) {
@@ -692,18 +814,23 @@ function setupBrandingHandlers() {
     });
 
     saveBrandingBtn.addEventListener("click", () => {
-        const color = themeColorPicker.value;
+        const color = normalizeHex(themeColorPicker.value);
         const title = appTitleInput.value.trim();
         const logoFile = logoFileInput.files[0];
 
-        // Save Color & Title
+        // Save Color & Title (preserve preset key if already active for matching accent)
+        const currentPalette = localStorage.getItem("pro-event-palette");
+        const matchedKey = currentPalette && EVENT_PALETTES[currentPalette] && EVENT_PALETTES[currentPalette].accent === color
+            ? currentPalette
+            : "custom";
+        localStorage.setItem("pro-event-palette", matchedKey);
         localStorage.setItem("pro-accent-color", color);
         if (title) {
             localStorage.setItem("pro-app-title", title);
         }
 
         // Apply theme color
-        applyAccentColor(color);
+        applyAccentColor(color, matchedKey);
         if (title) {
             appTitleDisplay.textContent = title;
         }
@@ -724,13 +851,12 @@ function setupBrandingHandlers() {
 
     resetBrandingBtn.addEventListener("click", () => {
         localStorage.removeItem("pro-accent-color");
+        localStorage.removeItem("pro-event-palette");
         localStorage.removeItem("pro-app-title");
         localStorage.removeItem("pro-app-logo");
         
         // Reset defaults
-        applyAccentColor("#DE6443");
-        themeColorPicker.value = "#DE6443";
-        themeColorCode.textContent = "#DE6443";
+        applyAccentColor("#DE6443", "terracotta");
         
         appTitleDisplay.textContent = "QR Event Check-In PRO";
         appTitleInput.value = "";
@@ -746,20 +872,18 @@ function setupBrandingHandlers() {
 }
 
 function loadSavedBranding() {
-    let savedColor = localStorage.getItem("pro-accent-color");
+    const savedPalette = localStorage.getItem("pro-event-palette");
+    const savedColor = localStorage.getItem("pro-accent-color");
     const savedTitle = localStorage.getItem("pro-app-title");
     const savedLogo = localStorage.getItem("pro-app-logo");
 
-    // Migración automática de dorados legados al terracota de gala
-    if (savedColor && (savedColor.toUpperCase() === "#C5A059" || savedColor.toUpperCase() === "#D4AF37")) {
-        savedColor = "#DE6443";
-        localStorage.setItem("pro-accent-color", savedColor);
-    }
-
-    if (savedColor) {
-        if (themeColorPicker) themeColorPicker.value = savedColor;
-        if (themeColorCode) themeColorCode.textContent = savedColor.toUpperCase();
-        applyAccentColor(savedColor);
+    if (savedPalette && EVENT_PALETTES[savedPalette]) {
+        const pal = EVENT_PALETTES[savedPalette];
+        applyAccentColor(savedColor || pal.accent, savedPalette);
+    } else if (savedColor) {
+        applyAccentColor(savedColor, savedPalette || "custom");
+    } else {
+        applyAccentColor("#DE6443", "terracotta");
     }
     
     if (savedTitle) {
@@ -772,9 +896,49 @@ function loadSavedBranding() {
     }
 }
 
-function applyAccentColor(color) {
-    document.documentElement.style.setProperty('--accent', color);
-    themeColorMeta.setAttribute("content", color);
+function applyAccentColor(color, paletteKey = null) {
+    const normalized = normalizeHex(color);
+    let resolvedKey = paletteKey;
+    if (!resolvedKey || resolvedKey === "custom") {
+        const match = Object.entries(EVENT_PALETTES).find(([, pal]) => pal.accent.toUpperCase() === normalized);
+        if (match && paletteKey !== "custom") resolvedKey = match[0];
+    }
+
+    const palette = (resolvedKey && EVENT_PALETTES[resolvedKey]) ? EVENT_PALETTES[resolvedKey] : null;
+    const secondary = palette ? palette.secondary : adjustHexBrightness(normalized, 18);
+    const hover = palette ? palette.hover : adjustHexBrightness(normalized, -18);
+    const bgMain = palette ? palette.bgMain : "#1A1412";
+    const bgCard = palette ? palette.bgCard : "#271E1C";
+    const bgHover = palette ? palette.bgHover : "#362925";
+    const fg = getContrastForeground(normalized);
+
+    const root = document.documentElement.style;
+    root.setProperty('--accent', normalized);
+    root.setProperty('--accent-secondary', secondary);
+    root.setProperty('--accent-hover', hover);
+    root.setProperty('--accent-fg', fg);
+    root.setProperty('--accent-gradient', `linear-gradient(135deg, ${normalized} 0%, ${secondary} 100%)`);
+    root.setProperty('--accent-glow', hexToRgba(normalized, 0.25));
+    root.setProperty('--border', hexToRgba(normalized, 0.22));
+    root.setProperty('--border-highlight', hexToRgba(normalized, 0.45));
+    root.setProperty('--bg-main', bgMain);
+    root.setProperty('--bg-card', bgCard);
+    root.setProperty('--bg-card-hover', bgHover);
+    root.setProperty('--shadow-premium', `0 14px 35px -10px rgba(0, 0, 0, 0.65), 0 0 25px -5px ${hexToRgba(normalized, 0.18)}`);
+
+    if (themeColorMeta) themeColorMeta.setAttribute("content", normalized);
+    if (themeColorPicker) themeColorPicker.value = normalized;
+    if (quickColorPicker) quickColorPicker.value = normalized;
+    if (themeColorCode) themeColorCode.textContent = normalized;
+
+    document.querySelectorAll(".palette-preset-btn").forEach(btn => {
+        btn.classList.toggle("active", Boolean(palette && btn.dataset.palette === resolvedKey));
+    });
+
+    if (activeVipModalGuest && individualQrModal && !individualQrModal.classList.contains("hidden")) {
+        const vipCanvas = document.getElementById("vip-pass-canvas");
+        if (vipCanvas) renderVipPassToCanvas(vipCanvas, activeVipModalGuest);
+    }
 }
 
 function applyLogo(base64Logo) {
@@ -2038,23 +2202,29 @@ function renderVipPassToCanvas(canvas, guest) {
     const w = canvas.width;
     const h = canvas.height;
 
-    const accentColor = localStorage.getItem("pro-accent-color") || "#DE6443";
+    const paletteKey = localStorage.getItem("pro-event-palette");
+    const palette = (paletteKey && EVENT_PALETTES[paletteKey]) ? EVENT_PALETTES[paletteKey] : null;
+    const accentColor = normalizeHex(localStorage.getItem("pro-accent-color") || (palette ? palette.accent : "#DE6443"));
+    const secondaryColor = palette ? palette.secondary : adjustHexBrightness(accentColor, 20);
+    const deepColor = adjustHexBrightness(accentColor, -25);
+    const bgStart = palette ? palette.bgMain : "#1A1412";
+    const bgEnd = palette ? palette.bgCard : "#271E1C";
     const eventTitle = (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : "QR Event Check-In PRO";
 
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Fondo principal obsidiana de gala cálido
+    // 1. Fondo principal acorde a la paleta del evento
     const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, "#1A1412");
-    bgGrad.addColorStop(1, "#271E1C");
+    bgGrad.addColorStop(0, bgStart);
+    bgGrad.addColorStop(1, bgEnd);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
     // 2. Franja superior decorativa dinámica
     const topGrad = ctx.createLinearGradient(0, 0, w, 0);
-    topGrad.addColorStop(0, "#8E4939");
+    topGrad.addColorStop(0, deepColor);
     topGrad.addColorStop(0.5, accentColor);
-    topGrad.addColorStop(1, "#BA6E5B");
+    topGrad.addColorStop(1, secondaryColor);
     ctx.fillStyle = topGrad;
     ctx.fillRect(0, 0, w, 16);
 
@@ -2176,6 +2346,7 @@ async function openIndividualQrModal(guestId) {
     const guest = guestData.find(g => g.id === guestId);
     if (!guest) return;
 
+    activeVipModalGuest = guest;
     indivGuestName.textContent = guest.name;
     indivGuestId.textContent = guest.id;
     indivGuestQty.textContent = guest.quantity;

@@ -17,7 +17,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Iconos Tabler -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.28.0/dist/tabler-icons.min.css">
-    <link rel="stylesheet" href="styles.css?v=7.0">
+    <link rel="stylesheet" href="styles.css?v=8.0">
     
     <!-- PWA Meta Tags -->
     <link rel="manifest" href="manifest.json">
@@ -85,11 +85,27 @@
                 <button class="btn-secondary" id="open-guide-btn" style="padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;"><i class="ti ti-help-hexagon text-accent"></i> <span data-i18n="guideBtn">Guía de Uso</span></button>
             </div>
 
-            <!-- Nuevos Controles Rápidos: Modo Día, Voz Concierge, Idioma -->
+            <!-- Nuevos Controles Rápidos: Modo Día, Paleta de Evento, Voz Concierge, Idioma -->
             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <button id="theme-toggle-btn" class="btn-secondary" title="Alternar Modo Día (Alto Contraste) / Noche" style="padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
                     <i class="ti ti-sun" id="theme-icon"></i> <span id="theme-btn-text">Modo Día</span>
                 </button>
+                <div class="quick-palette-wrapper">
+                    <button id="quick-palette-btn" class="btn-secondary" type="button" title="Cambiar Paleta de Colores del Evento" aria-expanded="false" style="padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
+                        <i class="ti ti-palette text-accent"></i> <span data-i18n="eventColorBtn">Color Evento</span>
+                    </button>
+                    <div id="quick-palette-bar" class="quick-palette-bar hidden" role="dialog" aria-label="Paletas de colores del evento">
+                        <div class="quick-palette-header">
+                            <span><i class="ti ti-palette text-accent"></i> Paleta del Evento</span>
+                            <button type="button" id="close-quick-palette-btn" class="btn-icon" aria-label="Cerrar selector"><i class="ti ti-x"></i></button>
+                        </div>
+                        <div class="palette-presets-grid" id="quick-palette-presets"></div>
+                        <div class="quick-palette-custom-row">
+                            <label for="quick-color-picker">Color libre personalizado:</label>
+                            <input type="color" id="quick-color-picker" value="#DE6443" title="Elegir cualquier color personalizado">
+                        </div>
+                    </div>
+                </div>
                 <button id="voice-toggle-btn" class="btn-secondary" title="Activar/Desactivar Voz de Bienvenida Concierge" style="padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
                     <i class="ti ti-volume" id="voice-icon"></i> <span id="voice-btn-text">Voz: Sí</span>
                 </button>
@@ -316,7 +332,9 @@
                     <p class="card-desc">Personaliza la aplicación con la identidad visual de tu evento.</p>
                     
                     <div class="pro-control-group">
-                        <label class="pro-label">Color de Énfasis de la App</label>
+                        <label class="pro-label">Paletas Temáticas de Evento (1 clic)</label>
+                        <div class="palette-presets-grid" id="pro-palette-presets"></div>
+                        <label class="pro-label" style="margin-top: 4px;">Color Personalizado Libre</label>
                         <div class="color-picker-wrapper">
                             <input type="color" id="theme-color-picker" value="#DE6443">
                             <span id="theme-color-code">#DE6443</span>
@@ -461,8 +479,8 @@
                 </div>
 
                 <!-- Tip Box: Consejos para diseñar tus propios QRs -->
-                <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(99, 102, 241, 0.3); border-radius: 12px; padding: 1rem; margin-top: 0.5rem;">
-                    <strong style="color: #A5B4FC; display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 0.95rem;">
+                <div style="background: var(--accent-glow); border: 1px solid var(--border-highlight); border-radius: 12px; padding: 1rem; margin-top: 0.5rem;">
+                    <strong style="color: var(--accent); display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 0.95rem;">
                         <i class="ti ti-bulb text-accent"></i> Consejos si diseñas tus propios Códigos QR:
                     </strong>
                     <ul style="margin-left: 1.25rem; font-size: 0.8rem; color: #D1D5DB; display: flex; flex-direction: column; gap: 4px;">
@@ -589,7 +607,7 @@
                         <span style="font-size: 0.75rem; color: var(--warning); text-transform: uppercase;">Pendientes</span>
                         <div id="rep-total-pending" style="font-size: 1.5rem; font-weight: 800; color: var(--warning);">0</div>
                     </div>
-                    <div style="background: rgba(99,102,241,0.06); border: 1px solid rgba(99,102,241,0.3); padding: 12px; border-radius: 8px; text-align: center;">
+                    <div style="background: var(--accent-glow); border: 1px solid var(--border-highlight); padding: 12px; border-radius: 8px; text-align: center;">
                         <span style="font-size: 0.75rem; color: var(--accent); text-transform: uppercase;">Efectividad</span>
                         <div id="rep-percentage" style="font-size: 1.5rem; font-weight: 800; color: var(--accent);">0%</div>
                     </div>
@@ -639,11 +657,11 @@
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
 
-    <script src="app.js?v=7.0"></script>
+    <script src="app.js?v=8.0"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js?v=7.0')
+          navigator.serviceWorker.register('./sw.js?v=8.0')
             .then(reg => {
               console.log('Service Worker PRO registrado con éxito', reg);
               reg.update(); // Forzar chequeo de actualización inmediata

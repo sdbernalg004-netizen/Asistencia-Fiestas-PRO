@@ -1,9 +1,9 @@
-const CACHE_NAME = 'qr-attendance-pro-cache-v7';
+const CACHE_NAME = 'qr-attendance-pro-cache-v8';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=7.0',
-  './app.js?v=7.0',
+  './styles.css?v=8.0',
+  './app.js?v=8.0',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -21,7 +21,7 @@ const ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      console.log('[Service Worker PRO] Pre-caching static assets v7');
+      console.log('[Service Worker PRO] Pre-caching static assets v8');
       return cache.addAll(ASSETS).catch(err => console.warn('Asset cache warning:', err));
     }).then(() => self.skipWaiting())
   );
