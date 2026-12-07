@@ -2,7 +2,8 @@
 
 Aplicación Web Progresiva (**PWA**) diseñada para gestionar la recepción y el control de asistencia en bodas, fiestas y eventos sociales mediante escaneo rápido de códigos QR, con funcionamiento **100% offline**, activación de licencias en la nube y soporte para empaquetado Android (**TWA**).
 
-🔗 **Demo en vivo:** [https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/](https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/)  
+🔗 **Demo abierta (Trial):** [https://sdbernalg004-netizen.github.io/qr-event-attendance-trial/](https://sdbernalg004-netizen.github.io/qr-event-attendance-trial/)  
+🔒 **App PRO (con activación de licencia):** [https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/](https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/)  
 🌐 **Landing Comercial del Producto:** [VENTAS_QR_ASSIST](https://github.com/sdbernalg004-netizen/VENTAS_QR_ASSIST)
 
 ---
