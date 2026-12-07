@@ -7,6 +7,27 @@ Aplicación Web Progresiva (**PWA**) diseñada para gestionar la recepción y el
 
 ---
 
+## 📸 Vista Previa
+
+<div align="center">
+  <img src="./screenshot.png" alt="Vista previa de AccesoQR PRO" width="760" />
+</div>
+
+---
+
+## 🏗️ Arquitectura Offline-First & Licenciamiento
+
+```mermaid
+flowchart LR
+    U["Staff en Evento (Móvil / Desktop)"] --> PWA["AccesoQR PRO (PWA / Android TWA)"]
+    PWA --> SW["Service Worker (sw.js) + Cache Local"]
+    PWA --> QR["Escáner QR + Validación Local"]
+    PWA -. "Activación inicial (Online)" .-> GAS["Google Apps Script (Licencias + Anti-Bot)"]
+    PWA --> EXP["Registro de Asistencia en Tiempo Real"]
+```
+
+---
+
 ## 🚀 Características Principales
 
 - **Escaneo QR Ágil:** Validación rápida de pases e invitados directamente desde la cámara del dispositivo móvil o escritorio.
