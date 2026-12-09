@@ -77,6 +77,9 @@ let cameraList = [];
 let isScannerActive = false; 
 let currentFilter = "all"; 
 let originalColumnsOrder = []; 
+let activeEventToken = "";
+let rsvpDbRef = null;
+let activeSavedEventId = "";
 
 // Merge variables
 let mergeFilesData = []; // Array of parsed excel workbooks/rows for merging
@@ -329,6 +332,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     
     setupNewFeatureControls();
+    setupRsvpAndMultiEventControls();
     restoreLocalSessionIfExists();
 });
 
@@ -351,17 +355,17 @@ function setupGuideModal() {
  */
 function downloadSampleTemplate() {
     const sampleData = [
-        { "ID": "101", "Invitado": "Juan Pérez", "Cantidad": 2, "Mesa": "Mesa 1", "VIP": "VIP", "Teléfono": "5512345678", "Notas": "Vegetariano", "QR": "INV-101", "Asistencia": "" },
-        { "ID": "102", "Invitado": "María Rodríguez", "Cantidad": 1, "Mesa": "Mesa 1", "VIP": "VIP", "Teléfono": "5587654321", "Notas": "", "QR": "INV-102", "Asistencia": "" },
-        { "ID": "103", "Invitado": "Carlos López", "Cantidad": 3, "Mesa": "Mesa 2", "VIP": "No", "Teléfono": "5533221100", "Notas": "", "QR": "INV-103", "Asistencia": "" },
-        { "ID": "104", "Invitado": "Ana Martínez", "Cantidad": 2, "Mesa": "Mesa 2", "VIP": "No", "Teléfono": "5544556677", "Notas": "Alergia mariscos", "QR": "INV-104", "Asistencia": "" },
-        { "ID": "105", "Invitado": "Luis García", "Cantidad": 1, "Mesa": "Mesa 3", "VIP": "No", "Teléfono": "5599887766", "Notas": "", "QR": "INV-105", "Asistencia": "" }
+        { "ID": "101", "Invitado": "Familia Pérez Garza", "Cantidad": 4, "Mesa": "Mesa 1", "VIP": "VIP", "Teléfono": "5512345678", "Email": "perez@ejemplo.com", "Notas": "", "QR": "INV-101", "RSVP": "Pendiente", "PasesConfirmados": "", "Restricciones": "", "EnvioEstado": "Pendiente", "Asistencia": "" },
+        { "ID": "102", "Invitado": "María Rodríguez", "Cantidad": 2, "Mesa": "Mesa 1", "VIP": "VIP", "Teléfono": "5587654321", "Email": "maria@ejemplo.com", "Notas": "", "QR": "INV-102", "RSVP": "Pendiente", "PasesConfirmados": "", "Restricciones": "", "EnvioEstado": "Pendiente", "Asistencia": "" },
+        { "ID": "103", "Invitado": "Carlos López", "Cantidad": 3, "Mesa": "Mesa 2", "VIP": "No", "Teléfono": "5533221100", "Email": "carlos@ejemplo.com", "Notas": "", "QR": "INV-103", "RSVP": "Pendiente", "PasesConfirmados": "", "Restricciones": "", "EnvioEstado": "Pendiente", "Asistencia": "" },
+        { "ID": "104", "Invitado": "Ana Martínez", "Cantidad": 2, "Mesa": "Mesa 2", "VIP": "No", "Teléfono": "5544556677", "Email": "ana@ejemplo.com", "Notas": "Alergia mariscos", "QR": "INV-104", "RSVP": "Pendiente", "PasesConfirmados": "", "Restricciones": "Alergia a Mariscos", "EnvioEstado": "Pendiente", "Asistencia": "" },
+        { "ID": "105", "Invitado": "Luis García", "Cantidad": 1, "Mesa": "Mesa 3", "VIP": "No", "Teléfono": "5599887766", "Email": "luis@ejemplo.com", "Notas": "", "QR": "INV-105", "RSVP": "Pendiente", "PasesConfirmados": "", "Restricciones": "", "EnvioEstado": "Pendiente", "Asistencia": "" }
     ];
 
-    const worksheet = XLSX.utils.json_to_sheet(sampleData, { header: ["ID", "Invitado", "Cantidad", "Mesa", "VIP", "Teléfono", "Notas", "QR", "Asistencia"] });
+    const worksheet = XLSX.utils.json_to_sheet(sampleData, { header: ["ID", "Invitado", "Cantidad", "Mesa", "VIP", "Teléfono", "Email", "Notas", "QR", "RSVP", "PasesConfirmados", "Restricciones", "EnvioEstado", "Asistencia"] });
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Invitados");
-    XLSX.writeFile(workbook, "Plantilla_Invitados_AccesoQR.xlsx");
+    XLSX.writeFile(workbook, "Plantilla_Invitados_AccesoQR_v9.xlsx");
 }
 
 function setupFirebaseSyncIndicator() {
@@ -482,11 +486,86 @@ function checkAppActivation() {
 
     const isActivated = secureGetKey("pro-license-validated");
     if (isActivated === "true") {
-        licenseLockScreen.classList.add("hidden");
+        const cachedExpires = secureGetKey("pro-license-expires-at");
+        const cachedPlan = secureGetKey("pro-license-plan-type") || "Licencia PRO";
+        if (cachedExpires && isLicenseExpiredLocally(cachedExpires)) {
+            licenseLockScreen.classList.remove("hidden");
+            activateAppBtn.addEventListener("click", handleActivationSubmit);
+            showActivationError(`Tu licencia (${cachedPlan}) venció el ${cachedExpires}. Renuévala para continuar creando eventos.`);
+        } else {
+            licenseLockScreen.classList.add("hidden");
+            updateLicenseExpiryBanner(cachedPlan, cachedExpires, null);
+            revalidateLicenseInBackground();
+        }
     } else {
         licenseLockScreen.classList.remove("hidden");
         activateAppBtn.addEventListener("click", handleActivationSubmit);
     }
+}
+
+function isLicenseExpiredLocally(expiresAtIso) {
+    if (!expiresAtIso) return false;
+    const m = String(expiresAtIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const expEnd = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), 23, 59, 59, 999);
+    const graceMs = 24 * 60 * 60 * 1000;
+    return Date.now() > (expEnd.getTime() + graceMs);
+}
+
+function updateLicenseExpiryBanner(planType, expiresAtIso, serverDaysRemaining) {
+    const banner = document.getElementById("license-expiry-banner");
+    const textEl = document.getElementById("license-expiry-text");
+    if (!banner || !textEl) return;
+    if (!expiresAtIso) {
+        banner.classList.add("hidden");
+        return;
+    }
+    let days = typeof serverDaysRemaining === "number" ? serverDaysRemaining : null;
+    if (days === null) {
+        const m = String(expiresAtIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) {
+            const expEnd = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), 23, 59, 59, 999);
+            days = Math.ceil((expEnd.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+        }
+    }
+    if (days !== null && days <= 5) {
+        const msg = days <= 0
+            ? `Tu plan <strong>${planType || "PRO"}</strong> está en periodo de gracia (venció el ${expiresAtIso}). Renuévalo para no perder acceso.`
+            : `Tu plan <strong>${planType || "PRO"}</strong> vence en <strong>${days} ${days === 1 ? "día" : "días"}</strong> (${expiresAtIso}).`;
+        textEl.innerHTML = `<i class="ti ti-clock-exclamation" style="color: var(--warning);"></i> ${msg}`;
+        banner.classList.remove("hidden");
+    } else {
+        banner.classList.add("hidden");
+    }
+}
+
+function revalidateLicenseInBackground() {
+    if (!navigator.onLine) return;
+    const key = secureGetKey("pro-active-license-key");
+    const deviceId = secureGetKey("pro-device-id");
+    if (!key || key === "TEST-123-KEY" || !deviceId || !GOOGLE_SCRIPT_URL.startsWith("http")) return;
+
+    const secureObj = { key: key, device: deviceId, ts: Date.now(), nonce: Math.random().toString(36).substring(2, 10) };
+    const encodedPayload = btoa(unescape(encodeURIComponent(JSON.stringify(secureObj))));
+    const url = `${GOOGLE_SCRIPT_URL}?payload=${encodeURIComponent(encodedPayload)}&key=${encodeURIComponent(key)}&device=${encodeURIComponent(deviceId)}`;
+
+    fetch(url)
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                if (data.planType) secureSaveKey("pro-license-plan-type", String(data.planType));
+                if (data.expiresAt) secureSaveKey("pro-license-expires-at", String(data.expiresAt));
+                updateLicenseExpiryBanner(data.planType, data.expiresAt, data.daysRemaining);
+            } else if (data.expired) {
+                if (data.expiresAt) secureSaveKey("pro-license-expires-at", String(data.expiresAt));
+                secureSaveKey("pro-license-validated", "false");
+                licenseLockScreen.classList.remove("hidden");
+                showActivationError(data.message || "Tu licencia por periodo ha expirado. Renuévala para continuar.");
+            }
+        })
+        .catch(() => {
+            // Silencioso si falla red o modo offline en hacienda
+        });
 }
 
 function handleActivationSubmit() {
@@ -579,6 +658,15 @@ function handleActivationSubmit() {
                 } else {
                     secureSaveKey("pro-license-allow-qr-gen", "true");
                 }
+                if (data.planType) {
+                    secureSaveKey("pro-license-plan-type", String(data.planType));
+                }
+                if (data.expiresAt) {
+                    secureSaveKey("pro-license-expires-at", String(data.expiresAt));
+                } else {
+                    localStorage.removeItem("pro-license-expires-at");
+                }
+                updateLicenseExpiryBanner(data.planType, data.expiresAt, data.daysRemaining);
                 licenseLockScreen.classList.add("hidden");
                 playSound('success');
                 alert("🔒 Conexión Cifrada Exitosa. ¡Aplicación autenticada y activada!");
@@ -1014,16 +1102,28 @@ function handleExcelFile(file) {
                 const vipVal = String(row["VIP"] || row["vip"] || row["Categoría"] || row["Categoria"] || row["Tipo"] || "").trim().toUpperCase();
                 const isVip = (vipVal === "SI" || vipVal === "SÍ" || vipVal === "TRUE" || vipVal === "VIP" || rawName.toUpperCase().includes("(VIP)"));
                 const phoneVal = String(row["Telefono"] || row["telefono"] || row["Teléfono"] || row["Celular"] || row["celular"] || row["Phone"] || "").trim();
+                const emailVal = String(row["Email"] || row["email"] || row["Correo"] || row["correo"] || "").trim();
                 const notesVal = String(row["Notas"] || row["notas"] || row["Observaciones"] || row["Alergias"] || "").trim();
+                const restrVal = String(row["Restricciones"] || row["restricciones"] || row["Dieta"] || row["dieta"] || row["Alergias"] || "").trim();
+                const rsvpVal = String(row["RSVP"] || row["rsvp"] || row["Confirmacion"] || row["Confirmación"] || "Pendiente").trim();
+                const confPassesRaw = parseInt(row["PasesConfirmados"] || row["pasesConfirmados"] || row["Pases Confirmados"] || "", 10);
+                const envioVal = String(row["EnvioEstado"] || row["envioEstado"] || "Pendiente").trim();
+                const assignedQty = parseInt(row["Cantidad"] || row["cantidad"] || row["Pases"] || row["pases"] || 1, 10) || 1;
 
                 return {
                     id: String(row["ID"] || row["id"] || index + 1).trim(),
                     name: rawName,
-                    quantity: parseInt(row["Cantidad"] || row["cantidad"] || row["Pases"] || row["pases"] || 1) || 1,
+                    quantity: assignedQty,
                     table: tableVal,
                     isVip: isVip,
                     phone: phoneVal,
+                    email: emailVal,
                     notes: notesVal,
+                    rsvpStatus: rsvpVal || "Pendiente",
+                    pasesConfirmados: !isNaN(confPassesRaw) ? confPassesRaw : (rsvpVal.toLowerCase() === "confirmado" ? assignedQty : 0),
+                    restricciones: restrVal,
+                    envioEstado: envioVal || "Pendiente",
+                    guestToken: generateSecureToken(10),
                     qrValue: String(row["QR"] || row["qr"] || row["Codigo"] || "").trim(),
                     attendance: String(row["Asistencia"] || row["asistencia"] || "").trim(),
                     door: String(row["Puerta"] || row["puerta"] || "").trim(),
@@ -1031,6 +1131,8 @@ function handleExcelFile(file) {
                 };
             });
 
+            activeEventToken = "";
+            activeSavedEventId = "evt_" + Date.now();
             activateLoadedGuestSession(file.name);
             saveLocalSession(file.name);
             playSound('success');
@@ -1058,6 +1160,9 @@ function activateLoadedGuestSession(fileName = "Sesión Restaurada.xlsx") {
     downloadExcelBtn.removeAttribute("disabled");
     const openWalkinBtn = document.getElementById("open-walkin-modal-btn");
     if (openWalkinBtn) openWalkinBtn.removeAttribute("disabled");
+    const publishRsvpBtn = document.getElementById("publish-rsvp-btn");
+    if (publishRsvpBtn) publishRsvpBtn.removeAttribute("disabled");
+    refreshRsvpUiState();
     
     // Enable or Disable QR Generator PRO based on Plan
     const allowQrGen = secureGetKey("pro-license-allow-qr-gen") !== "false";
@@ -1127,15 +1232,24 @@ function saveLocalSession(fileName) {
     try {
         if (!guestData || guestData.length === 0) return;
         const currentFileName = fileName || (fileNameDisplay ? fileNameDisplay.textContent : "Invitados.xlsx");
+        const rsvpDateInput = document.getElementById("rsvp-event-date-input");
         const sessionPayload = {
+            id: activeSavedEventId || ("evt_" + Date.now()),
+            title: (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : currentFileName,
             fileName: currentFileName,
             activeSheetName: activeSheetName || "Invitados",
             originalColumnsOrder: originalColumnsOrder,
             guestData: guestData,
             checkinTimestamps: checkinTimestamps,
+            eventToken: activeEventToken || "",
+            eventDate: rsvpDateInput ? rsvpDateInput.value.trim() : "",
+            palette: localStorage.getItem("pro-event-palette") || "terracotta",
+            accentColor: localStorage.getItem("pro-accent-color") || "#DE6443",
             savedAt: Date.now()
         };
+        activeSavedEventId = sessionPayload.id;
         localStorage.setItem("pro-offline-session-backup", JSON.stringify(sessionPayload));
+        saveEventToMultiHistory(sessionPayload);
     } catch (e) {
         console.warn("No se pudo guardar el respaldo local:", e);
     }
@@ -1143,16 +1257,25 @@ function saveLocalSession(fileName) {
 
 function restoreLocalSessionIfExists() {
     try {
+        renderSavedEventsDropdown();
         const raw = localStorage.getItem("pro-offline-session-backup");
         if (!raw) return;
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.guestData) && parsed.guestData.length > 0) {
             guestData = parsed.guestData;
             activeSheetName = parsed.activeSheetName || "Invitados";
-            originalColumnsOrder = parsed.originalColumnsOrder || ["ID", "Invitado", "Cantidad", "Mesa", "VIP", "Teléfono", "Notas", "QR", "Asistencia"];
+            originalColumnsOrder = parsed.originalColumnsOrder || ["ID", "Invitado", "Cantidad", "Mesa", "VIP", "Teléfono", "Email", "Notas", "QR", "RSVP", "PasesConfirmados", "Restricciones", "EnvioEstado", "Asistencia"];
             checkinTimestamps = Array.isArray(parsed.checkinTimestamps) ? parsed.checkinTimestamps : [];
+            activeEventToken = parsed.eventToken || "";
+            activeSavedEventId = parsed.id || ("evt_" + Date.now());
+            const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+            if (rsvpDateInput && parsed.eventDate) rsvpDateInput.value = parsed.eventDate;
             activateLoadedGuestSession(parsed.fileName || "Sesión Recuperada.xlsx");
+            if (activeEventToken) {
+                attachRsvpLiveListener(activeEventToken);
+            }
             updateFlowRate();
+            renderSavedEventsDropdown();
         }
     } catch (e) {
         console.warn("Error al restaurar sesión local:", e);
@@ -1292,10 +1415,20 @@ function renderGuestTable() {
             ? `<span class="badge-vip-table"><i class="ti ti-armchair"></i> ${guest.table}</span>` 
             : `<span style="color:var(--text-secondary)">-</span>`;
 
+        let rsvpMetaHtml = "";
+        if (guest.rsvpStatus === "Confirmado") {
+            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;margin-right:6px;font-size:0.72rem;color:var(--success);font-weight:700;"><i class="ti ti-mail-check"></i> RSVP: ${guest.pasesConfirmados || guest.quantity} conf.</span>`;
+        } else if (guest.rsvpStatus === "Declinado") {
+            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;margin-right:6px;font-size:0.72rem;color:var(--danger);font-weight:700;"><i class="ti ti-mail-x"></i> Declinó</span>`;
+        }
+        if (guest.restricciones && guest.restricciones !== "Sin restricciones") {
+            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;font-size:0.72rem;color:var(--accent);font-weight:600;"><i class="ti ti-tools-kitchen-2"></i> ${guest.restricciones}</span>`;
+        }
+
         return `
             <tr>
                 <td><strong>${guest.id}</strong></td>
-                <td>${vipBadgeHtml}<strong>${guest.name}</strong></td>
+                <td>${vipBadgeHtml}<strong>${guest.name}</strong>${rsvpMetaHtml ? `<div>${rsvpMetaHtml}</div>` : ""}</td>
                 <td>${guest.quantity}</td>
                 <td>${tableBadgeHtml}</td>
                 <td><code>${guest.qrValue || guest.id}</code></td>
@@ -1613,12 +1746,11 @@ function exportUpdatedExcel() {
     if (guestData.length === 0) return;
 
     const exportColumns = [...originalColumnsOrder];
-    if (!exportColumns.some(k => k.toLowerCase() === "asistencia")) {
-        exportColumns.push("Asistencia");
-    }
-    if (!exportColumns.some(k => k.toLowerCase() === "puerta")) {
-        exportColumns.push("Puerta");
-    }
+    ["Email", "RSVP", "PasesConfirmados", "Restricciones", "EnvioEstado", "Asistencia", "Puerta", "EnlaceRSVP"].forEach(col => {
+        if (!exportColumns.some(k => k.toLowerCase() === col.toLowerCase())) {
+            exportColumns.push(col);
+        }
+    });
 
     const outputRows = guestData.map(guest => {
         const row = { ...guest.rawRow };
@@ -1627,6 +1759,11 @@ function exportUpdatedExcel() {
         const qtyKey = Object.keys(row).find(k => k.toLowerCase() === "cantidad") || "Cantidad";
         const tableKey = Object.keys(row).find(k => k.toLowerCase() === "mesa") || "Mesa";
         const qrKey = Object.keys(row).find(k => k.toLowerCase() === "qr") || "QR";
+        const emailKey = Object.keys(row).find(k => k.toLowerCase() === "email" || k.toLowerCase() === "correo") || "Email";
+        const rsvpKey = Object.keys(row).find(k => k.toLowerCase() === "rsvp") || "RSVP";
+        const confKey = Object.keys(row).find(k => k.toLowerCase() === "pasesconfirmados") || "PasesConfirmados";
+        const dietKey = Object.keys(row).find(k => k.toLowerCase() === "restricciones") || "Restricciones";
+        const sentKey = Object.keys(row).find(k => k.toLowerCase() === "envioestado") || "EnvioEstado";
         const attendanceKey = Object.keys(row).find(k => k.toLowerCase() === "asistencia") || "Asistencia";
         const doorKey = Object.keys(row).find(k => k.toLowerCase() === "puerta") || "Puerta";
 
@@ -1635,8 +1772,14 @@ function exportUpdatedExcel() {
         row[qtyKey] = guest.quantity;
         if (guest.table && guest.table !== "-") row[tableKey] = guest.table;
         row[qrKey] = guest.qrValue || guest.id;
+        row[emailKey] = guest.email || "";
+        row[rsvpKey] = guest.rsvpStatus || "Pendiente";
+        row[confKey] = guest.pasesConfirmados || "";
+        row[dietKey] = guest.restricciones || "";
+        row[sentKey] = guest.envioEstado || "Pendiente";
         row[attendanceKey] = guest.attendance;
         row[doorKey] = guest.door || "";
+        row["EnlaceRSVP"] = activeEventToken && guest.guestToken ? buildGuestRsvpUrl(activeEventToken, guest.guestToken) : "";
         return row;
     });
 
@@ -1644,7 +1787,7 @@ function exportUpdatedExcel() {
         const newWorksheet = XLSX.utils.json_to_sheet(outputRows, { header: exportColumns });
         const newWorkbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(newWorkbook, newWorksheet, activeSheetName || "Invitados");
-        XLSX.writeFile(newWorkbook, "Asistencia_PRO.xlsx");
+        XLSX.writeFile(newWorkbook, "Asistencia_y_RSVP_PRO.xlsx");
         playSound('success');
     } catch(err) {
         console.error(err);
@@ -2447,6 +2590,413 @@ function openExecutiveReport() {
 
     repTablesBreakdown.innerHTML = tablesHtml || `<span style="color:var(--text-secondary)">No hay datos de mesas cargados.</span>`;
 
+    // Desglose de Catering y Restricciones Alimenticias (RSVP)
+    const repCateringSummary = document.getElementById("rep-catering-summary");
+    const repCateringBreakdown = document.getElementById("rep-catering-breakdown");
+    if (repCateringSummary && repCateringBreakdown) {
+        const confGuests = guestData.filter(g => g.rsvpStatus === "Confirmado");
+        const declGuests = guestData.filter(g => g.rsvpStatus === "Declinado");
+        const confPlates = confGuests.reduce((sum, g) => sum + (parseInt(g.pasesConfirmados, 10) || g.quantity || 1), 0);
+
+        const dietCounts = {};
+        const dietRows = [];
+        guestData.forEach(g => {
+            const rawDiet = String(g.restricciones || "").trim();
+            if (rawDiet && rawDiet.toLowerCase() !== "sin restricciones") {
+                rawDiet.split(/[,—;]/).map(s => s.trim()).filter(Boolean).forEach(tag => {
+                    dietCounts[tag] = (dietCounts[tag] || 0) + 1;
+                });
+                dietRows.push(`
+                    <div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08);">
+                        <span><strong>${g.name}</strong> <small style="color:var(--text-secondary);">(${g.table || "Sin Mesa"})</small></span>
+                        <span style="color:var(--accent);font-weight:600;text-align:right;">${rawDiet}</span>
+                    </div>
+                `);
+            }
+        });
+
+        const tagsSummary = Object.entries(dietCounts).map(([k, v]) => `<strong>${k}:</strong> ${v}`).join(" • ");
+        repCateringSummary.innerHTML =
+            `RSVP Confirmados: <strong style="color:var(--success);">${confGuests.length}</strong> (${confPlates} platillos) • Declinados: <strong style="color:var(--danger);">${declGuests.length}</strong>` +
+            (tagsSummary ? `<br>Totales de dieta: ${tagsSummary}` : "");
+        repCateringBreakdown.innerHTML = dietRows.length
+            ? dietRows.join("")
+            : `<span style="color:var(--text-secondary);">Sin restricciones alimenticias registradas aún.</span>`;
+    }
+
     executiveReportModal.classList.remove("hidden");
+}
+
+// ============================================================================
+// MÓDULO v9.0: PORTAL RSVP + ENVÍO AUTOMATIZADO + GESTOR MULTI-EVENTO
+// ============================================================================
+
+function generateSecureToken(length = 10) {
+    const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+    let res = "";
+    for (let i = 0; i < length; i++) {
+        res += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return res;
+}
+
+function buildGuestRsvpUrl(evtToken, gstToken) {
+    const base = window.location.origin.startsWith("http")
+        ? window.location.href.substring(0, window.location.href.lastIndexOf("/") + 1)
+        : "https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/";
+    return `${base}rsvp.html?e=${encodeURIComponent(evtToken)}&g=${encodeURIComponent(gstToken)}`;
+}
+
+function setupRsvpAndMultiEventControls() {
+    const publishBtn = document.getElementById("publish-rsvp-btn");
+    const sendEmailBtn = document.getElementById("send-rsvp-emails-btn");
+    const openWaQueueBtn = document.getElementById("open-wa-queue-btn");
+    const exportLinksBtn = document.getElementById("copy-rsvp-links-csv-btn");
+    const closeWaQueueBtn = document.getElementById("close-wa-queue-btn");
+    const waQueueModal = document.getElementById("wa-queue-modal");
+    const savedEventsSelect = document.getElementById("saved-events-select");
+
+    if (publishBtn) publishBtn.addEventListener("click", publishEventForRsvp);
+    if (sendEmailBtn) sendEmailBtn.addEventListener("click", sendRsvpEmailsBatch);
+    if (openWaQueueBtn) openWaQueueBtn.addEventListener("click", openWaQueueModal);
+    if (exportLinksBtn) exportLinksBtn.addEventListener("click", exportUpdatedExcel);
+    if (closeWaQueueBtn && waQueueModal) {
+        closeWaQueueBtn.addEventListener("click", () => waQueueModal.classList.add("hidden"));
+    }
+    if (savedEventsSelect) {
+        savedEventsSelect.addEventListener("change", (e) => {
+            if (e.target.value) loadSavedEventById(e.target.value);
+        });
+    }
+    renderSavedEventsDropdown();
+}
+
+function refreshRsvpUiState() {
+    const publishMsg = document.getElementById("rsvp-publish-msg");
+    const statsBox = document.getElementById("rsvp-stats-summary");
+    const sendEmailBtn = document.getElementById("send-rsvp-emails-btn");
+    const openWaQueueBtn = document.getElementById("open-wa-queue-btn");
+    const exportLinksBtn = document.getElementById("copy-rsvp-links-csv-btn");
+
+    if (!publishMsg) return;
+    if (!activeEventToken || guestData.length === 0) {
+        if (statsBox) statsBox.classList.add("hidden");
+        if (sendEmailBtn) sendEmailBtn.setAttribute("disabled", "true");
+        if (openWaQueueBtn) openWaQueueBtn.setAttribute("disabled", "true");
+        if (exportLinksBtn) exportLinksBtn.setAttribute("disabled", "true");
+        return;
+    }
+
+    const yesCnt = guestData.filter(g => g.rsvpStatus === "Confirmado").length;
+    const noCnt = guestData.filter(g => g.rsvpStatus === "Declinado").length;
+    const pendingCnt = guestData.length - yesCnt - noCnt;
+    const dietCnt = guestData.filter(g => g.restricciones && g.restricciones.toLowerCase() !== "sin restricciones").length;
+
+    const elYes = document.getElementById("rsvp-cnt-yes");
+    const elNo = document.getElementById("rsvp-cnt-no");
+    const elPend = document.getElementById("rsvp-cnt-pending");
+    const elDiet = document.getElementById("rsvp-cnt-diet");
+    if (elYes) elYes.textContent = String(yesCnt);
+    if (elNo) elNo.textContent = String(noCnt);
+    if (elPend) elPend.textContent = String(pendingCnt);
+    if (elDiet) elDiet.textContent = String(dietCnt);
+
+    publishMsg.innerHTML = `<i class="ti ti-circle-check text-success"></i> <strong>Portal RSVP Activo</strong> (ID: <code>${activeEventToken}</code>) — Escuchando confirmaciones y dietas en tiempo real.`;
+    if (statsBox) statsBox.classList.remove("hidden");
+    if (sendEmailBtn) sendEmailBtn.removeAttribute("disabled");
+    if (openWaQueueBtn) openWaQueueBtn.removeAttribute("disabled");
+    if (exportLinksBtn) exportLinksBtn.removeAttribute("disabled");
+}
+
+async function publishEventForRsvp() {
+    if (!isFirebaseActive) {
+        alert("Firebase no está disponible para publicar el portal RSVP.");
+        return;
+    }
+    if (!guestData.length) {
+        alert("Primero carga tu lista de invitados en Excel.");
+        return;
+    }
+
+    const btn = document.getElementById("publish-rsvp-btn");
+    if (btn) {
+        btn.setAttribute("disabled", "true");
+        btn.innerHTML = '<i class="ti ti-loader-2"></i> Publicando...';
+    }
+
+    try {
+        if (!activeEventToken) {
+            activeEventToken = "evt_" + generateSecureToken(10);
+        }
+
+        const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+        const metaPayload = {
+            title: (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : "Evento Especial",
+            date: rsvpDateInput ? rsvpDateInput.value.trim() : "",
+            palette: localStorage.getItem("pro-event-palette") || "terracotta",
+            accentColor: localStorage.getItem("pro-accent-color") || "#DE6443",
+            logo: localStorage.getItem("pro-app-logo") || "",
+            updatedAt: Date.now()
+        };
+
+        const guestsMap = {};
+        guestData.forEach(g => {
+            if (!g.guestToken) g.guestToken = generateSecureToken(10);
+            guestsMap[g.guestToken] = {
+                id: g.id,
+                name: g.name,
+                quantity: g.quantity || 1,
+                table: g.table || "-",
+                isVip: Boolean(g.isVip),
+                qrValue: g.qrValue || g.id,
+                rsvpStatus: g.rsvpStatus || "Pendiente",
+                pasesConfirmados: g.pasesConfirmados || 0,
+                restriccionResumen: g.restricciones || ""
+            };
+        });
+
+        await firebase.database().ref(`rsvp_publico/${activeEventToken}`).set({
+            meta: metaPayload,
+            invitados: guestsMap
+        });
+
+        attachRsvpLiveListener(activeEventToken);
+        saveLocalSession();
+        refreshRsvpUiState();
+        playSound("success");
+        alert(`¡Portal RSVP publicado con éxito!\n\nYa puedes enviar las invitaciones automáticas por correo o usar la cola rápida de WhatsApp.`);
+    } catch (err) {
+        console.error("Error publicando RSVP:", err);
+        alert("Error al publicar el evento en la nube. Verifica tu conexión a internet.");
+    } finally {
+        if (btn) {
+            btn.removeAttribute("disabled");
+            btn.innerHTML = '<i class="ti ti-cloud-upload"></i> Actualizar Portal RSVP';
+        }
+    }
+}
+
+function attachRsvpLiveListener(evtToken) {
+    if (!isFirebaseActive || !evtToken) return;
+    if (rsvpDbRef) {
+        rsvpDbRef.off();
+    }
+    rsvpDbRef = firebase.database().ref(`rsvp_publico/${evtToken}/invitados`);
+    rsvpDbRef.on("value", (snap) => {
+        const data = snap.val();
+        if (!data) return;
+        let changed = false;
+        guestData.forEach(g => {
+            const remote = g.guestToken ? data[g.guestToken] : null;
+            if (!remote) return;
+            const newStatus = remote.rsvpStatus || "Pendiente";
+            const newConf = parseInt(remote.pasesConfirmados, 10) || 0;
+            const newDiet = remote.restriccionResumen || (Array.isArray(remote.restricciones) ? remote.restricciones.join(", ") : "");
+            if (g.rsvpStatus !== newStatus || g.pasesConfirmados !== newConf || g.restricciones !== newDiet) {
+                g.rsvpStatus = newStatus;
+                g.pasesConfirmados = newConf;
+                g.restricciones = newDiet;
+                changed = true;
+            }
+        });
+        if (changed) {
+            saveLocalSession();
+            renderGuestTable();
+            refreshRsvpUiState();
+        }
+    });
+}
+
+async function sendRsvpEmailsBatch() {
+    if (!activeEventToken) {
+        alert("Primero publica el evento para RSVP.");
+        return;
+    }
+    const key = secureGetKey("pro-active-license-key");
+    const deviceId = secureGetKey("pro-device-id") || "web_device";
+    if (!key || key === "TEST-123-KEY") {
+        alert("El envío automático de correos requiere una licencia activa validada en Google Apps Script.");
+        return;
+    }
+
+    const pendingWithEmail = guestData.filter(g => g.email && g.email.includes("@") && g.envioEstado !== "Enviado");
+    if (pendingWithEmail.length === 0) {
+        alert("No hay invitados pendientes con correo electrónico válido.");
+        return;
+    }
+
+    if (!confirm(`Se enviarán ${pendingWithEmail.length} invitaciones RSVP por correo electrónico de forma automática. ¿Deseas continuar?`)) {
+        return;
+    }
+
+    const btn = document.getElementById("send-rsvp-emails-btn");
+    if (btn) {
+        btn.setAttribute("disabled", "true");
+        btn.innerHTML = '<i class="ti ti-loader-2"></i> Enviando correos...';
+    }
+
+    const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+    const eventMeta = {
+        title: (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : "Evento Especial",
+        date: rsvpDateInput ? rsvpDateInput.value.trim() : "",
+        accent: localStorage.getItem("pro-accent-color") || "#DE6443"
+    };
+
+    let totalSent = 0;
+    try {
+        for (let i = 0; i < pendingWithEmail.length; i += 20) {
+            const chunk = pendingWithEmail.slice(i, i + 20).map(g => ({
+                id: g.id,
+                name: g.name,
+                email: g.email,
+                quantity: g.quantity || 1,
+                rsvpUrl: buildGuestRsvpUrl(activeEventToken, g.guestToken)
+            }));
+
+            const resp = await fetch(GOOGLE_SCRIPT_URL, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify({
+                    action: "send_rsvp_emails",
+                    key: key,
+                    device: deviceId,
+                    ts: Date.now(),
+                    eventMeta: eventMeta,
+                    recipients: chunk
+                })
+            });
+            const result = await resp.json();
+            if (!result.success) {
+                throw new Error(result.message || "Error en servidor de correo");
+            }
+            const sentSet = new Set(result.sentIds || []);
+            guestData.forEach(g => {
+                if (sentSet.has(String(g.id))) g.envioEstado = "Enviado";
+            });
+            totalSent += result.sentCount || 0;
+        }
+
+        saveLocalSession();
+        renderGuestTable();
+        playSound("success");
+        alert(`¡Envío completado! Se enviaron ${totalSent} invitaciones RSVP con éxito.`);
+    } catch (err) {
+        console.error("Error enviando correos RSVP:", err);
+        alert("No se pudo completar el envío automático: " + err.message);
+    } finally {
+        if (btn) {
+            btn.removeAttribute("disabled");
+            btn.innerHTML = '<i class="ti ti-mail-forward"></i> Enviar Invitaciones por Correo (Automático)';
+        }
+    }
+}
+
+function openWaQueueModal() {
+    const modal = document.getElementById("wa-queue-modal");
+    const listEl = document.getElementById("wa-queue-list");
+    if (!modal || !listEl || !activeEventToken) return;
+
+    const eventTitle = (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : "nuestro evento";
+    listEl.innerHTML = guestData.map(g => {
+        const isSent = g.envioEstado === "Enviado";
+        const phoneClean = String(g.phone || "").replace(/\D/g, "");
+        const rsvpUrl = buildGuestRsvpUrl(activeEventToken, g.guestToken);
+        const msg = `¡Hola ${g.name}! Te compartimos tu invitación para *${eventTitle}* (${g.quantity} ${g.quantity > 1 ? "pases asignados" : "pase asignado"}). Confirma tu asistencia, restricciones alimenticias y descarga tu Pase VIP aquí: ${rsvpUrl}`;
+        const waHref = phoneClean
+            ? `https://wa.me/${phoneClean.length === 10 ? "52" + phoneClean : phoneClean}?text=${encodeURIComponent(msg)}`
+            : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+                <div>
+                    <strong style="display:block;font-size:0.9rem;">${g.name}</strong>
+                    <span style="font-size:0.76rem;color:var(--text-secondary);">${g.quantity} pases • ${g.phone || "Sin teléfono"} • ${isSent ? '<span style="color:var(--success);font-weight:700;">Enviado</span>' : 'Pendiente'}</span>
+                </div>
+                <a href="${waHref}" target="_blank" onclick="markGuestInvitationSent('${g.id}')" class="btn-whatsapp" style="text-decoration:none;padding:7px 12px;font-size:0.8rem;">
+                    <i class="ti ti-brand-whatsapp"></i> ${isSent ? "Reenviar" : "Enviar"}
+                </a>
+            </div>
+        `;
+    }).join("");
+
+    modal.classList.remove("hidden");
+}
+
+function markGuestInvitationSent(guestId) {
+    const g = guestData.find(item => String(item.id) === String(guestId));
+    if (!g) return;
+    g.envioEstado = "Enviado";
+    saveLocalSession();
+    setTimeout(openWaQueueModal, 250);
+}
+
+function saveEventToMultiHistory(snapshot) {
+    try {
+        const raw = localStorage.getItem("pro-saved-events-v9");
+        let list = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(list)) list = [];
+        list = list.filter(ev => ev.id !== snapshot.id);
+        list.unshift(snapshot);
+        if (list.length > 10) list = list.slice(0, 10);
+        localStorage.setItem("pro-saved-events-v9", JSON.stringify(list));
+        renderSavedEventsDropdown();
+    } catch (e) {
+        console.warn("No se pudo actualizar historial multi-evento:", e);
+    }
+}
+
+function renderSavedEventsDropdown() {
+    const sel = document.getElementById("saved-events-select");
+    if (!sel) return;
+    let list = [];
+    try {
+        const raw = localStorage.getItem("pro-saved-events-v9");
+        list = raw ? JSON.parse(raw) : [];
+    } catch (e) {}
+
+    if (!Array.isArray(list) || list.length === 0) {
+        sel.innerHTML = `<option value="">Mis Eventos (Actual)</option>`;
+        return;
+    }
+
+    sel.innerHTML = list.map(ev => {
+        const selected = ev.id === activeSavedEventId ? "selected" : "";
+        const label = `${ev.title || ev.fileName} (${(ev.guestData || []).length})`;
+        return `<option value="${ev.id}" ${selected}>${label}</option>`;
+    }).join("");
+}
+
+function loadSavedEventById(eventId) {
+    try {
+        const raw = localStorage.getItem("pro-saved-events-v9");
+        const list = raw ? JSON.parse(raw) : [];
+        const target = list.find(ev => ev.id === eventId);
+        if (!target) return;
+
+        guestData = target.guestData || [];
+        activeSheetName = target.activeSheetName || "Invitados";
+        originalColumnsOrder = target.originalColumnsOrder || [];
+        checkinTimestamps = target.checkinTimestamps || [];
+        activeEventToken = target.eventToken || "";
+        activeSavedEventId = target.id;
+
+        if (target.title && appTitleDisplay) {
+            appTitleDisplay.textContent = target.title;
+            if (appTitleInput) appTitleInput.value = target.title;
+        }
+        const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+        if (rsvpDateInput) rsvpDateInput.value = target.eventDate || "";
+        if (target.accentColor) {
+            localStorage.setItem("pro-event-palette", target.palette || "terracotta");
+            localStorage.setItem("pro-accent-color", target.accentColor);
+            applyAccentColor(target.accentColor, target.palette || "terracotta");
+        }
+
+        localStorage.setItem("pro-offline-session-backup", JSON.stringify(target));
+        activateLoadedGuestSession(target.fileName || "Evento Guardado.xlsx");
+        if (activeEventToken) attachRsvpLiveListener(activeEventToken);
+        refreshRsvpUiState();
+    } catch (e) {
+        console.warn("Error cargando evento guardado:", e);
+    }
 }
 

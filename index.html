@@ -17,7 +17,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Iconos Tabler -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.28.0/dist/tabler-icons.min.css">
-    <link rel="stylesheet" href="styles.css?v=8.0">
+    <link rel="stylesheet" href="styles.css?v=9.0">
     
     <!-- PWA Meta Tags -->
     <link rel="manifest" href="manifest.json">
@@ -68,6 +68,12 @@
     </div>
 
     <div class="app-container">
+        <!-- Banner Preventivo de Vigencia de Licencia por Periodo -->
+        <div id="license-expiry-banner" class="hidden" style="background: rgba(232, 149, 90, 0.14); border: 1px solid var(--warning); color: var(--text-primary); border-radius: 12px; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.86rem;">
+            <span id="license-expiry-text"><i class="ti ti-clock-exclamation" style="color: var(--warning);"></i> Tu suscripción vence pronto.</span>
+            <a href="https://sdbernalg004-netizen.github.io/VENTAS_QR_ASSIST/#planes" target="_blank" class="btn-primary" style="padding: 5px 12px; font-size: 0.8rem; text-decoration: none;">Renovar Plan</a>
+        </div>
+
         <!-- Header -->
         <header class="app-header">
             <div class="logo-container">
@@ -85,8 +91,11 @@
                 <button class="btn-secondary" id="open-guide-btn" style="padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;"><i class="ti ti-help-hexagon text-accent"></i> <span data-i18n="guideBtn">Guía de Uso</span></button>
             </div>
 
-            <!-- Nuevos Controles Rápidos: Modo Día, Paleta de Evento, Voz Concierge, Idioma -->
+            <!-- Nuevos Controles Rápidos: Mis Eventos, Modo Día, Paleta de Evento, Voz Concierge, Idioma -->
             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <select id="saved-events-select" class="select-input" title="Cambiar entre tus eventos guardados" style="max-width: 175px; padding: 6px 10px; font-size: 0.82rem;">
+                    <option value="">Mis Eventos (Actual)</option>
+                </select>
                 <button id="theme-toggle-btn" class="btn-secondary" title="Alternar Modo Día (Alto Contraste) / Noche" style="padding: 6px 12px; font-size: 0.85rem; border-radius: 8px;">
                     <i class="ti ti-sun" id="theme-icon"></i> <span id="theme-btn-text">Modo Día</span>
                 </button>
@@ -391,6 +400,58 @@
                     </button>
                 </div>
 
+                <!-- Card 2B: Portal RSVP, Restricciones Alimenticias & Envío Automatizado -->
+                <div class="card pro-card pro-card-full" id="rsvp-automation-card">
+                    <h2><i class="ti ti-mail-fast"></i> Portal RSVP, Restricciones Alimenticias y Envío Automatizado</h2>
+                    <p class="card-desc">Publica tu lista en la nube para generar un enlace único por invitado donde confirman cuántos pases usarán, reportan alergias/dietas y descargan su Pase VIP al instante.</p>
+
+                    <div style="display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: end; margin-bottom: 12px; flex-wrap: wrap;">
+                        <div class="pro-control-group" style="margin-bottom: 0;">
+                            <label class="pro-label">Fecha y Hora del Evento (aparece en la invitación y correo RSVP)</label>
+                            <input type="text" id="rsvp-event-date-input" class="text-input-pro" placeholder="Ej. Sábado 24 de Octubre • 18:00 hrs — Hacienda San Gabriel">
+                        </div>
+                        <button id="publish-rsvp-btn" class="btn-primary" disabled>
+                            <i class="ti ti-cloud-upload"></i> Publicar Lista para RSVP
+                        </button>
+                    </div>
+
+                    <div id="rsvp-status-panel" class="qr-gen-status-box" style="min-height: 95px; padding: 1.15rem; align-items: stretch; text-align: left;">
+                        <p id="rsvp-publish-msg" style="margin: 0; font-size: 0.86rem;">
+                            <i class="ti ti-info-circle text-accent"></i> Carga tu Excel (incluye columna <code>Email</code> y/o <code>Teléfono</code>) y pulsa <strong>Publicar Lista para RSVP</strong> para activar confirmaciones en vivo.
+                        </p>
+                        <div id="rsvp-stats-summary" class="hidden" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px;">
+                            <div style="background: rgba(52,211,153,0.1); border: 1px solid rgba(52,211,153,0.28); border-radius: 8px; padding: 8px; text-align: center;">
+                                <strong id="rsvp-cnt-yes" style="color: var(--success); font-size: 1.15rem; display: block;">0</strong>
+                                <span style="font-size: 0.72rem; color: var(--text-secondary);">Confirmados</span>
+                            </div>
+                            <div style="background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.28); border-radius: 8px; padding: 8px; text-align: center;">
+                                <strong id="rsvp-cnt-no" style="color: var(--danger); font-size: 1.15rem; display: block;">0</strong>
+                                <span style="font-size: 0.72rem; color: var(--text-secondary);">Declinados</span>
+                            </div>
+                            <div style="background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 8px; padding: 8px; text-align: center;">
+                                <strong id="rsvp-cnt-pending" style="color: var(--text-primary); font-size: 1.15rem; display: block;">0</strong>
+                                <span style="font-size: 0.72rem; color: var(--text-secondary);">Sin Responder</span>
+                            </div>
+                            <div style="background: var(--accent-glow); border: 1px solid var(--border-highlight); border-radius: 8px; padding: 8px; text-align: center;">
+                                <strong id="rsvp-cnt-diet" style="color: var(--accent); font-size: 1.15rem; display: block;">0</strong>
+                                <span style="font-size: 0.72rem; color: var(--text-secondary);">Con Dietas/Alergias</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button id="send-rsvp-emails-btn" class="btn-primary" disabled>
+                            <i class="ti ti-mail-forward"></i> Enviar Invitaciones por Correo (Automático)
+                        </button>
+                        <button id="open-wa-queue-btn" class="btn-secondary" disabled>
+                            <i class="ti ti-brand-whatsapp" style="color: #25D366;"></i> Cola Rápida de Envío por WhatsApp
+                        </button>
+                        <button id="copy-rsvp-links-csv-btn" class="btn-secondary" disabled>
+                            <i class="ti ti-table-export"></i> Exportar Excel con Enlaces RSVP y Dietas
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Card 3: Multi-door Excel Merging -->
                 <div class="card pro-card pro-card-full">
                     <h2><i class="ti ti-git-merge"></i> Fusión Multipuerta (Consolidación Offline)</h2>
@@ -630,6 +691,16 @@
                         <span style="color: var(--text-secondary);">No hay datos de mesas cargados.</span>
                     </div>
                 </div>
+
+                <div style="margin-bottom: 1.5rem;">
+                    <h4 style="font-size: 0.95rem; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+                        <i class="ti ti-tools-kitchen-2 text-accent"></i> Resumen de Catering y Restricciones Alimenticias (RSVP)
+                    </h4>
+                    <div id="rep-catering-summary" style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 8px;"></div>
+                    <div id="rep-catering-breakdown" style="max-height: 180px; overflow-y: auto; font-size: 0.84rem; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: rgba(0,0,0,0.15);">
+                        <span style="color: var(--text-secondary);">Sin restricciones alimenticias registradas aún.</span>
+                    </div>
+                </div>
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
@@ -637,6 +708,22 @@
                     <i class="ti ti-printer"></i> Imprimir Reporte / Guardar PDF
                 </button>
             </div>
+        </div>
+    </div>
+
+    <!-- Modal de Cola Rápida de Envío de Invitaciones por WhatsApp -->
+    <div id="wa-queue-modal" class="license-modal-overlay hidden" style="z-index: 10002;">
+        <div class="license-modal-card" style="max-width: 640px; text-align: left; padding: 1.75rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.85rem;">
+                <h3 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
+                    <i class="ti ti-brand-whatsapp" style="color: #25D366;"></i> Despacho Rápido de Invitaciones RSVP
+                </h3>
+                <button id="close-wa-queue-btn" class="btn-icon"><i class="ti ti-x"></i></button>
+            </div>
+            <p style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                Envía el enlace único de confirmación y restricciones alimenticias con 1 clic por invitado. Al enviarlo se marca automáticamente como <strong>Enviado</strong>.
+            </p>
+            <div id="wa-queue-list" style="max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
         </div>
     </div>
 
@@ -657,11 +744,11 @@
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
 
-    <script src="app.js?v=8.0"></script>
+    <script src="app.js?v=9.0"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js?v=8.0')
+          navigator.serviceWorker.register('./sw.js?v=9.0')
             .then(reg => {
               console.log('Service Worker PRO registrado con éxito', reg);
               reg.update(); // Forzar chequeo de actualización inmediata
