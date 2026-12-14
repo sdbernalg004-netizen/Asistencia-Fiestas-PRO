@@ -1,11 +1,11 @@
-const CACHE_NAME = 'qr-attendance-pro-cache-v9';
+const CACHE_NAME = 'qr-attendance-pro-cache-v10';
 const ASSETS = [
   './',
   './index.html',
   './rsvp.html',
-  './styles.css?v=9.0',
-  './app.js?v=9.0',
-  './rsvp.js?v=9.0',
+  './styles.css?v=10.0',
+  './app.js?v=10.0',
+  './rsvp.js?v=10.0',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -23,7 +23,7 @@ const ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      console.log('[Service Worker PRO] Pre-caching static assets v9');
+      console.log('[Service Worker PRO] Pre-caching static assets v10');
       return cache.addAll(ASSETS).catch(err => console.warn('Asset cache warning:', err));
     }).then(() => self.skipWaiting())
   );

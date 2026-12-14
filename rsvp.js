@@ -1,8 +1,10 @@
 /**
  * ============================================================================
- * PORTAL PÚBLICO RSVP + RESTRICCIONES ALIMENTICIAS + PASE VIP AUTOMÁTICO (v9.0)
+ * PORTAL PÚBLICO RSVP v10.0: DIETAS + PASE VIP + CALENDARIO + MAPA + AUTO-EMAIL
  * ============================================================================
  */
+
+const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbze_E6zOwQyUUaj-gdc2WcOV0NeDBassrXUQFuA1ERAl8mIlolRi1mlybKZ9i67x1lt-w/exec";
 
 const firebaseConfig = {
     apiKey: "AIzaSyBgUmpivXlg8-6-pYaJOfReTLmWYeZ8GQ8",
@@ -36,6 +38,7 @@ let willAttend = true;
 let confirmedQty = 1;
 let maxQty = 1;
 let selectedDiets = new Set(["Sin restricciones"]);
+let rsvpClosed = false;
 
 function normalizeHex(hex) {
     if (!hex || typeof hex !== "string") return "#DE6443";
@@ -71,6 +74,75 @@ function getContrastFg(hex) {
     return ((0.299 * r + 0.587 * g + 0.114 * b) / 255) > 0.62 ? "#1A1412" : "#FFFFFF";
 }
 
+function resolveMapsUrl(locationStr) {
+    if (!locationStr) return "";
+    const trimmed = locationStr.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(trimmed)}`;
+}
+
+function isDeadlinePassed(deadlineIso) {
+    if (!deadlineIso) return false;
+    const m = String(deadlineIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const end = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), 23, 59, 59, 999);
+    return Date.now() > end.getTime();
+}
+
+function buildCalendarDates() {
+    const now = new Date();
+    let target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14, 18, 0, 0);
+    const isoInDate = String(eventMeta.date || "").match(/(\d{4})-(\d{2})-(\d{2})/);
+    const hourInDate = String(eventMeta.date || "").match(/(\d{1,2}):(\d{2})/);
+    const startHour = hourInDate ? Math.min(23, parseInt(hourInDate[1], 10)) : 18;
+    const startMin = hourInDate ? Math.min(59, parseInt(hourInDate[2], 10)) : 0;
+    if (isoInDate) {
+        target = new Date(parseInt(isoInDate[1], 10), parseInt(isoInDate[2], 10) - 1, parseInt(isoInDate[3], 10), startHour, startMin, 0);
+    }
+    const end = new Date(target.getTime() + 5 * 60 * 60 * 1000);
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const fmtLocal = (d) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(d.getHours())}${pad2(d.getMinutes())}00`;
+    return { startLocal: fmtLocal(target), endLocal: fmtLocal(end) };
+}
+
+function buildGoogleCalendarUrl() {
+    const { startLocal, endLocal } = buildCalendarDates();
+    const title = eventMeta.title || "Evento Especial";
+    const details = `Pase VIP confirmado (${confirmedQty} ${confirmedQty > 1 ? "personas" : "persona"}) — Mesa: ${guestRecord.table || "General"}. Enlace a tu Pase QR: ${window.location.href}`;
+    const loc = eventMeta.location || "";
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${startLocal}/${endLocal}&ctz=America/Mexico_City&details=${encodeURIComponent(details)}&location=${encodeURIComponent(loc)}`;
+}
+
+function downloadIcsFile() {
+    const { startLocal, endLocal } = buildCalendarDates();
+    const title = (eventMeta.title || "Evento Especial").replace(/[\r\n]/g, " ");
+    const loc = (eventMeta.location || "").replace(/[\r\n]/g, " ");
+    const desc = `Pase VIP confirmado (${confirmedQty} lugares) - Mesa: ${guestRecord.table || "General"}. Pase QR: ${window.location.href}`;
+    const ics = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//AccesoQR PRO//RSVP v10//ES",
+        "BEGIN:VEVENT",
+        `UID:${eventToken}-${guestToken}@accesoqr.pro`,
+        `DTSTAMP:${startLocal}Z`,
+        `DTSTART:${startLocal}`,
+        `DTEND:${endLocal}`,
+        `SUMMARY:${title}`,
+        `LOCATION:${loc}`,
+        `DESCRIPTION:${desc}`,
+        "END:VEVENT",
+        "END:VCALENDAR"
+    ].join("\r\n");
+
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `Evento_${title.replace(/[^a-zA-Z0-9]/g, "_")}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+}
+
 function applyEventBranding(meta) {
     const pal = (meta.palette && EVENT_PALETTES[meta.palette]) ? EVENT_PALETTES[meta.palette] : null;
     const accent = normalizeHex(meta.accentColor || (pal ? pal.accent : "#DE6443"));
@@ -97,6 +169,33 @@ function applyEventBranding(meta) {
         const dateEl = document.getElementById("rsvp-event-date");
         dateEl.textContent = meta.date;
         dateEl.classList.remove("hidden");
+    }
+
+    if (meta.location) {
+        const mapsUrl = resolveMapsUrl(meta.location);
+        const locLink = document.getElementById("rsvp-event-location-link");
+        const locText = document.getElementById("rsvp-event-location-text");
+        const mapsBtn = document.getElementById("btn-maps-open");
+        if (locLink && locText) {
+            locLink.href = mapsUrl;
+            locText.textContent = /^https?:\/\//i.test(meta.location) ? "Ver ubicación en Google Maps" : meta.location;
+            locLink.classList.remove("hidden");
+        }
+        if (mapsBtn) {
+            mapsBtn.href = mapsUrl;
+            mapsBtn.classList.remove("hidden");
+        }
+    }
+
+    if (meta.deadline) {
+        rsvpClosed = isDeadlinePassed(meta.deadline);
+        const banner = document.getElementById("rsvp-deadline-banner");
+        if (banner) {
+            banner.innerHTML = rsvpClosed
+                ? `<i class="ti ti-lock"></i> El periodo de confirmación cerró el <strong>${meta.deadline}</strong>.`
+                : `<i class="ti ti-calendar-time"></i> Fecha límite para confirmar asistencia: <strong>${meta.deadline}</strong>`;
+            banner.classList.remove("hidden");
+        }
     }
 
     if (meta.logo) {
@@ -261,12 +360,19 @@ function syncFormUI() {
 async function showConfirmedView() {
     document.getElementById("rsvp-form-view").classList.add("hidden");
     document.getElementById("rsvp-declined-view").classList.add("hidden");
+    document.getElementById("rsvp-closed-view").classList.add("hidden");
     document.getElementById("rsvp-confirmed-view").classList.remove("hidden");
 
     const dietsList = Array.from(selectedDiets).filter(d => d !== "Sin restricciones");
     const dietSummary = dietsList.length ? ` • Dieta: ${dietsList.join(", ")}` : "";
     document.getElementById("rsvp-confirmed-summary").textContent =
         `${guestRecord.name} — ${confirmedQty} ${confirmedQty > 1 ? "pases confirmados" : "pase confirmado"}${dietSummary}`;
+
+    const gcalBtn = document.getElementById("btn-gcal-add");
+    if (gcalBtn) gcalBtn.href = buildGoogleCalendarUrl();
+
+    const editBtn = document.getElementById("btn-edit-rsvp-yes");
+    if (editBtn) editBtn.classList.toggle("hidden", rsvpClosed);
 
     await ensureFonts();
     const canvas = document.getElementById("rsvp-vip-canvas");
@@ -276,14 +382,63 @@ async function showConfirmedView() {
 function showDeclinedView() {
     document.getElementById("rsvp-form-view").classList.add("hidden");
     document.getElementById("rsvp-confirmed-view").classList.add("hidden");
+    document.getElementById("rsvp-closed-view").classList.add("hidden");
     document.getElementById("rsvp-declined-view").classList.remove("hidden");
+    const editBtn = document.getElementById("btn-edit-rsvp-no");
+    if (editBtn) editBtn.classList.toggle("hidden", rsvpClosed);
 }
 
 function showFormView() {
+    if (rsvpClosed) {
+        document.getElementById("rsvp-form-view").classList.add("hidden");
+        document.getElementById("rsvp-confirmed-view").classList.add("hidden");
+        document.getElementById("rsvp-declined-view").classList.add("hidden");
+        document.getElementById("rsvp-closed-view").classList.remove("hidden");
+        return;
+    }
     document.getElementById("rsvp-confirmed-view").classList.add("hidden");
     document.getElementById("rsvp-declined-view").classList.add("hidden");
+    document.getElementById("rsvp-closed-view").classList.add("hidden");
     document.getElementById("rsvp-form-view").classList.remove("hidden");
     syncFormUI();
+}
+
+async function sendGuestEmailBackup(emailAddr, restriccionStr) {
+    if (!emailAddr || !emailAddr.includes("@") || !GOOGLE_SCRIPT_URL.startsWith("http")) return;
+    try {
+        const resp = await fetch(GOOGLE_SCRIPT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+                action: "send_guest_vip_confirmation",
+                eventToken: eventToken,
+                guestToken: guestToken,
+                email: emailAddr,
+                guestName: guestRecord.name || "Invitado",
+                pasesConfirmados: confirmedQty,
+                table: guestRecord.table || "General",
+                qrCode: guestRecord.qrValue || guestRecord.id,
+                restricciones: restriccionStr,
+                passUrl: window.location.href,
+                eventMeta: {
+                    title: eventMeta.title || "Evento Especial",
+                    date: eventMeta.date || "",
+                    location: eventMeta.location || "",
+                    accent: eventMeta.accentColor || "#DE6443"
+                }
+            })
+        });
+        const data = await resp.json();
+        if (data && data.success) {
+            const noteEl = document.getElementById("rsvp-email-sent-note");
+            if (noteEl) {
+                noteEl.innerHTML = `<i class="ti ti-mail-check"></i> Enviamos una copia de respaldo de tu confirmación y enlace QR a <strong>${emailAddr}</strong>.`;
+                noteEl.classList.remove("hidden");
+            }
+        }
+    } catch (e) {
+        // Silencioso si el servidor Apps Script aún no tiene desplegada la v10
+    }
 }
 
 function setupControls() {
@@ -328,6 +483,7 @@ function setupControls() {
 
     document.getElementById("btn-edit-rsvp-yes").addEventListener("click", showFormView);
     document.getElementById("btn-edit-rsvp-no").addEventListener("click", showFormView);
+    document.getElementById("btn-ics-download").addEventListener("click", downloadIcsFile);
 
     document.getElementById("btn-download-vip-pass").addEventListener("click", () => {
         const canvas = document.getElementById("rsvp-vip-canvas");
@@ -341,30 +497,40 @@ function setupControls() {
     });
 
     document.getElementById("btn-submit-rsvp").addEventListener("click", async () => {
+        if (rsvpClosed) {
+            alert("El periodo de confirmaciones para este evento ya cerró.");
+            return;
+        }
         const btn = document.getElementById("btn-submit-rsvp");
         btn.disabled = true;
         btn.innerHTML = '<i class="ti ti-loader-2"></i> Guardando tu confirmación...';
 
         const notesText = document.getElementById("rsvp-diet-notes").value.trim();
+        const emailInput = document.getElementById("rsvp-guest-email");
+        const emailAddr = emailInput ? emailInput.value.trim() : "";
         const dietArr = willAttend ? Array.from(selectedDiets).filter(d => d !== "Sin restricciones") : [];
         const restriccionStr = willAttend
             ? [dietArr.join(", "), notesText].filter(Boolean).join(" — ") || "Sin restricciones"
             : "";
 
+        const safeConfirmed = willAttend ? Math.min(maxQty, Math.max(1, confirmedQty)) : 0;
+
         const updatePayload = {
             rsvpStatus: willAttend ? "Confirmado" : "Declinado",
-            pasesConfirmados: willAttend ? confirmedQty : 0,
+            pasesConfirmados: safeConfirmed,
             restricciones: dietArr,
             notasDieta: willAttend ? notesText : "",
             restriccionResumen: restriccionStr,
             updatedAt: Date.now()
         };
+        if (emailAddr) updatePayload.email = emailAddr;
 
         try {
             await firebase.database().ref(`rsvp_publico/${eventToken}/invitados/${guestToken}`).update(updatePayload);
             guestRecord = { ...guestRecord, ...updatePayload };
             if (willAttend) {
                 await showConfirmedView();
+                sendGuestEmailBackup(emailAddr || guestRecord.email, restriccionStr);
             } else {
                 showDeclinedView();
             }
@@ -423,6 +589,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
         if (guest.notasDieta) {
             document.getElementById("rsvp-diet-notes").value = guest.notasDieta;
+        }
+        if (guest.email) {
+            const emailInput = document.getElementById("rsvp-guest-email");
+            if (emailInput) emailInput.value = guest.email;
         }
 
         document.getElementById("rsvp-loading").classList.add("hidden");

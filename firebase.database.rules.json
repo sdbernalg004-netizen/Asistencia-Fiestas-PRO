@@ -1,0 +1,49 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "licencias": {
+      ".read": false,
+      ".write": false,
+      "$licenseKey": {
+        ".read": "$licenseKey.length >= 6 && $licenseKey !== 'TEST-123-KEY'",
+        ".write": "$licenseKey.length >= 6 && $licenseKey !== 'TEST-123-KEY'"
+      }
+    },
+    "rsvp_secrets": {
+      ".read": false,
+      ".write": false,
+      "$eventToken": {
+        ".read": false,
+        ".write": "!data.exists() && newData.isString() && newData.val().length >= 16"
+      }
+    },
+    "rsvp_org_sessions": {
+      ".read": false,
+      ".write": false,
+      "$eventToken": {
+        ".read": false,
+        ".write": "newData.child('secret').val() === root.child('rsvp_secrets').child($eventToken).val() && newData.child('expiresAt').isNumber()"
+      }
+    },
+    "rsvp_publico": {
+      ".read": false,
+      ".write": false,
+      "$eventToken": {
+        "meta": {
+          ".read": true,
+          ".write": "newData.hasChildren(['title', 'updatedAt']) && (!data.exists() || !root.child('rsvp_secrets').child($eventToken).exists() || root.child('rsvp_org_sessions').child($eventToken).child('expiresAt').val() > now)"
+        },
+        "invitados": {
+          ".read": false,
+          ".write": false,
+          "$guestToken": {
+            ".read": "$guestToken.length >= 8",
+            ".write": "$guestToken.length >= 8 && (!data.exists() || (newData.child('quantity').val() === data.child('quantity').val() && newData.child('isVip').val() === data.child('isVip').val()) || root.child('rsvp_org_sessions').child($eventToken).child('expiresAt').val() > now)",
+            ".validate": "!newData.hasChild('pasesConfirmados') || (newData.child('pasesConfirmados').isNumber() && newData.child('pasesConfirmados').val() >= 0 && newData.child('pasesConfirmados').val() <= newData.child('quantity').val())"
+          }
+        }
+      }
+    }
+  }
+}

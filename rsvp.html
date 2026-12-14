@@ -26,6 +26,7 @@
             --accent-glow: rgba(222, 100, 67, 0.2);
             --border: rgba(222, 100, 67, 0.28);
             --success: #34D399;
+            --warning: #E8955A;
             --danger: #EF4444;
         }
 
@@ -40,10 +41,7 @@
             line-height: 1.55;
         }
 
-        .rsvp-shell {
-            max-width: 560px;
-            margin: 0 auto;
-        }
+        .rsvp-shell { max-width: 560px; margin: 0 auto; }
 
         .rsvp-card {
             background: var(--bg-card);
@@ -58,14 +56,12 @@
             background: linear-gradient(90deg, var(--accent), var(--accent-secondary));
         }
 
-        .rsvp-body {
-            padding: 28px 22px;
-        }
+        .rsvp-body { padding: 28px 22px; }
 
         .event-header {
             text-align: center;
-            margin-bottom: 24px;
-            padding-bottom: 20px;
+            margin-bottom: 20px;
+            padding-bottom: 18px;
             border-bottom: 1px solid var(--border);
         }
 
@@ -96,9 +92,30 @@
             margin-bottom: 6px;
         }
 
-        .event-date {
-            font-size: 0.9rem;
-            color: var(--text-secondary);
+        .event-date { font-size: 0.9rem; color: var(--text-secondary); }
+
+        .event-location-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 8px;
+            font-size: 0.82rem;
+            color: var(--accent);
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .event-location-pill:hover { text-decoration: underline; }
+
+        .deadline-banner {
+            background: rgba(232, 149, 90, 0.14);
+            border: 1px solid rgba(232, 149, 90, 0.4);
+            color: var(--text-primary);
+            padding: 9px 14px;
+            border-radius: 10px;
+            font-size: 0.82rem;
+            text-align: center;
+            margin-bottom: 18px;
         }
 
         .guest-greeting {
@@ -106,7 +123,7 @@
             border: 1px solid var(--border);
             border-radius: 14px;
             padding: 16px 18px;
-            margin-bottom: 22px;
+            margin-bottom: 20px;
             text-align: center;
         }
 
@@ -141,7 +158,7 @@
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 10px;
-            margin-bottom: 22px;
+            margin-bottom: 20px;
         }
 
         .choice-btn {
@@ -188,14 +205,10 @@
             border: 1px solid var(--border);
             border-radius: 12px;
             padding: 10px 14px;
-            margin-bottom: 22px;
+            margin-bottom: 20px;
         }
 
-        .stepper-controls {
-            display: flex;
-            align-items: center;
-            gap: 14px;
-        }
+        .stepper-controls { display: flex; align-items: center; gap: 14px; }
 
         .stepper-btn {
             width: 36px;
@@ -223,7 +236,7 @@
             display: flex;
             flex-wrap: wrap;
             gap: 8px;
-            margin-bottom: 16px;
+            margin-bottom: 14px;
         }
 
         .diet-chip {
@@ -245,7 +258,7 @@
             color: var(--accent-fg);
         }
 
-        .diet-notes {
+        .diet-notes, .email-input {
             width: 100%;
             background: rgba(0, 0, 0, 0.26);
             border: 1px solid var(--border);
@@ -253,14 +266,13 @@
             color: var(--text-primary);
             font-family: inherit;
             font-size: 0.9rem;
-            padding: 12px 14px;
-            resize: vertical;
-            min-height: 76px;
-            margin-bottom: 22px;
+            padding: 11px 14px;
+            margin-bottom: 18px;
             outline: none;
         }
 
-        .diet-notes:focus { border-color: var(--accent); }
+        .diet-notes { resize: vertical; min-height: 72px; }
+        .diet-notes:focus, .email-input:focus { border-color: var(--accent); }
 
         .btn-main {
             width: 100%;
@@ -279,28 +291,42 @@
             gap: 8px;
             box-shadow: 0 8px 24px var(--accent-glow);
             transition: transform 0.2s ease, opacity 0.2s ease;
+            text-decoration: none;
         }
 
         .btn-main:hover:not(:disabled) { transform: translateY(-1px); }
         .btn-main:disabled { opacity: 0.6; cursor: not-allowed; }
 
-        .btn-outline {
-            width: 100%;
-            background: transparent;
-            color: var(--text-secondary);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 11px 16px;
-            font-family: inherit;
-            font-size: 0.9rem;
-            font-weight: 600;
-            cursor: pointer;
+        .quick-actions-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
             margin-top: 10px;
         }
 
-        .vip-result-box {
-            text-align: center;
+        .btn-outline {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--text-primary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 10px 12px;
+            font-family: inherit;
+            font-size: 0.84rem;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            text-decoration: none;
         }
+
+        .btn-outline:hover { border-color: var(--accent); }
+        .quick-actions-grid .btn-outline { margin-top: 0; }
+
+        .vip-result-box { text-align: center; }
 
         .success-pill {
             display: inline-flex;
@@ -313,7 +339,7 @@
             border-radius: 999px;
             font-size: 0.85rem;
             font-weight: 700;
-            margin-bottom: 14px;
+            margin-bottom: 12px;
         }
 
         .vip-canvas-preview {
@@ -323,13 +349,19 @@
             border-radius: 16px;
             border: 1px solid var(--border);
             box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-            margin: 14px auto 18px;
+            margin: 12px auto 16px;
             display: block;
+        }
+
+        .email-sent-note {
+            font-size: 0.8rem;
+            color: var(--success);
+            margin-top: 10px;
         }
 
         .state-message {
             text-align: center;
-            padding: 40px 16px;
+            padding: 36px 16px;
             color: var(--text-secondary);
         }
 
@@ -341,12 +373,10 @@
         }
 
         .hidden { display: none !important; }
+        .rsvp-footer { text-align: center; margin-top: 18px; font-size: 0.78rem; color: var(--text-muted); }
 
-        .rsvp-footer {
-            text-align: center;
-            margin-top: 18px;
-            font-size: 0.78rem;
-            color: var(--text-muted);
+        @media (max-width: 460px) {
+            .quick-actions-grid { grid-template-columns: 1fr; }
         }
     </style>
 </head>
@@ -372,6 +402,17 @@
                         <span class="event-eyebrow">Confirmación de Asistencia</span>
                         <h1 id="rsvp-event-title" class="event-title">Evento Especial</h1>
                         <p id="rsvp-event-date" class="event-date hidden"></p>
+                        <a id="rsvp-event-location-link" href="#" target="_blank" rel="noopener" class="event-location-pill hidden">
+                            <i class="ti ti-map-pin"></i> <span id="rsvp-event-location-text">Ver ubicación</span>
+                        </a>
+                    </div>
+
+                    <div id="rsvp-deadline-banner" class="deadline-banner hidden"></div>
+
+                    <div id="rsvp-closed-view" class="state-message hidden" style="padding: 18px 8px;">
+                        <i class="ti ti-calendar-off"></i>
+                        <h2 style="font-family:'Lora',serif;color:var(--text-primary);margin-bottom:8px;">Confirmaciones Cerradas</h2>
+                        <p>El plazo para registrar o modificar confirmaciones ha finalizado. Comunícate directamente con los anfitriones si necesitas asistencia.</p>
                     </div>
 
                     <div id="rsvp-form-view">
@@ -419,6 +460,9 @@
                             </div>
 
                             <textarea id="rsvp-diet-notes" class="diet-notes" placeholder="Opcional: indica detalles o quién requiere cada menú (ej. Sofía: sin gluten, Mateo: menú infantil)"></textarea>
+
+                            <label class="section-label" for="rsvp-guest-email">4. Tu correo para enviarte copia de tu Pase VIP (opcional)</label>
+                            <input type="email" id="rsvp-guest-email" class="email-input" placeholder="tucorreo@ejemplo.com">
                         </div>
 
                         <button type="button" id="btn-submit-rsvp" class="btn-main">
@@ -436,7 +480,23 @@
                         <button type="button" id="btn-download-vip-pass" class="btn-main">
                             <i class="ti ti-download"></i> Descargar mi Pase VIP en mi Celular
                         </button>
-                        <button type="button" id="btn-edit-rsvp-yes" class="btn-outline">
+
+                        <div class="quick-actions-grid" style="margin-top: 10px;">
+                            <a id="btn-gcal-add" href="#" target="_blank" rel="noopener" class="btn-outline">
+                                <i class="ti ti-brand-google"></i> Google Calendar
+                            </a>
+                            <button type="button" id="btn-ics-download" class="btn-outline">
+                                <i class="ti ti-calendar-plus"></i> Apple / Outlook (.ICS)
+                            </button>
+                        </div>
+
+                        <a id="btn-maps-open" href="#" target="_blank" rel="noopener" class="btn-outline hidden">
+                            <i class="ti ti-map-2"></i> Abrir Ubicación en Google Maps
+                        </a>
+
+                        <p id="rsvp-email-sent-note" class="email-sent-note hidden"></p>
+
+                        <button type="button" id="btn-edit-rsvp-yes" class="btn-outline" style="color:var(--text-secondary);">
                             <i class="ti ti-edit"></i> Modificar pases o restricciones alimenticias
                         </button>
                     </div>
@@ -458,6 +518,6 @@
     <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
-    <script src="rsvp.js?v=9.0"></script>
+    <script src="rsvp.js?v=10.0"></script>
 </body>
 </html>

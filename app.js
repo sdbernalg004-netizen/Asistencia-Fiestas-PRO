@@ -78,7 +78,9 @@ let isScannerActive = false;
 let currentFilter = "all"; 
 let originalColumnsOrder = []; 
 let activeEventToken = "";
+let activeEventOrgSecret = "";
 let rsvpDbRef = null;
+let rsvpGuestRefs = [];
 let activeSavedEventId = "";
 
 // Merge variables
@@ -1096,22 +1098,36 @@ function handleExcelFile(file) {
             const firstRowKeys = Object.keys(jsonData[0]);
             originalColumnsOrder = firstRowKeys;
 
+            const previousTokenMap = {};
+            const previousRsvpMap = {};
+            if (Array.isArray(guestData)) {
+                guestData.forEach(prev => {
+                    if (prev && prev.id) {
+                        if (prev.guestToken) previousTokenMap[String(prev.id)] = prev.guestToken;
+                        previousRsvpMap[String(prev.id)] = prev;
+                    }
+                });
+            }
+
             guestData = jsonData.map((row, index) => {
+                const gid = String(row["ID"] || row["id"] || index + 1).trim();
+                const prevRec = previousRsvpMap[gid] || null;
                 const rawName = String(row["Invitado"] || row["invitado"] || row["Nombre"] || row["nombre"] || "Sin Nombre").trim();
                 const tableVal = String(row["Mesa"] || row["mesa"] || row["Table"] || row["table"] || row["Zona"] || row["zona"] || "-").trim();
                 const vipVal = String(row["VIP"] || row["vip"] || row["Categoría"] || row["Categoria"] || row["Tipo"] || "").trim().toUpperCase();
                 const isVip = (vipVal === "SI" || vipVal === "SÍ" || vipVal === "TRUE" || vipVal === "VIP" || rawName.toUpperCase().includes("(VIP)"));
                 const phoneVal = String(row["Telefono"] || row["telefono"] || row["Teléfono"] || row["Celular"] || row["celular"] || row["Phone"] || "").trim();
                 const emailVal = String(row["Email"] || row["email"] || row["Correo"] || row["correo"] || "").trim();
-                const notesVal = String(row["Notas"] || row["notas"] || row["Observaciones"] || row["Alergias"] || "").trim();
-                const restrVal = String(row["Restricciones"] || row["restricciones"] || row["Dieta"] || row["dieta"] || row["Alergias"] || "").trim();
-                const rsvpVal = String(row["RSVP"] || row["rsvp"] || row["Confirmacion"] || row["Confirmación"] || "Pendiente").trim();
+                const notesVal = String(row["Notas"] || row["notas"] || row["Observaciones"] || "").trim();
+                const restrVal = String(row["Restricciones"] || row["restricciones"] || row["Dieta"] || row["dieta"] || row["Alergias"] || (prevRec ? prevRec.restricciones : "") || "").trim();
+                const rsvpVal = String(row["RSVP"] || row["rsvp"] || row["Confirmacion"] || row["Confirmación"] || (prevRec ? prevRec.rsvpStatus : "") || "Pendiente").trim();
                 const confPassesRaw = parseInt(row["PasesConfirmados"] || row["pasesConfirmados"] || row["Pases Confirmados"] || "", 10);
-                const envioVal = String(row["EnvioEstado"] || row["envioEstado"] || "Pendiente").trim();
+                const envioVal = String(row["EnvioEstado"] || row["envioEstado"] || (prevRec ? prevRec.envioEstado : "") || "Pendiente").trim();
                 const assignedQty = parseInt(row["Cantidad"] || row["cantidad"] || row["Pases"] || row["pases"] || 1, 10) || 1;
+                const existingToken = String(row["GuestToken"] || "").trim() || previousTokenMap[gid] || generateSecureToken(12);
 
                 return {
-                    id: String(row["ID"] || row["id"] || index + 1).trim(),
+                    id: gid,
                     name: rawName,
                     quantity: assignedQty,
                     table: tableVal,
@@ -1120,10 +1136,10 @@ function handleExcelFile(file) {
                     email: emailVal,
                     notes: notesVal,
                     rsvpStatus: rsvpVal || "Pendiente",
-                    pasesConfirmados: !isNaN(confPassesRaw) ? confPassesRaw : (rsvpVal.toLowerCase() === "confirmado" ? assignedQty : 0),
+                    pasesConfirmados: !isNaN(confPassesRaw) ? confPassesRaw : (prevRec && prevRec.pasesConfirmados ? prevRec.pasesConfirmados : (rsvpVal.toLowerCase() === "confirmado" ? assignedQty : 0)),
                     restricciones: restrVal,
                     envioEstado: envioVal || "Pendiente",
-                    guestToken: generateSecureToken(10),
+                    guestToken: existingToken,
                     qrValue: String(row["QR"] || row["qr"] || row["Codigo"] || "").trim(),
                     attendance: String(row["Asistencia"] || row["asistencia"] || "").trim(),
                     door: String(row["Puerta"] || row["puerta"] || "").trim(),
@@ -1131,8 +1147,7 @@ function handleExcelFile(file) {
                 };
             });
 
-            activeEventToken = "";
-            activeSavedEventId = "evt_" + Date.now();
+            if (!activeSavedEventId) activeSavedEventId = "evt_" + Date.now();
             activateLoadedGuestSession(file.name);
             saveLocalSession(file.name);
             playSound('success');
@@ -1233,6 +1248,8 @@ function saveLocalSession(fileName) {
         if (!guestData || guestData.length === 0) return;
         const currentFileName = fileName || (fileNameDisplay ? fileNameDisplay.textContent : "Invitados.xlsx");
         const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+        const rsvpLocationInput = document.getElementById("rsvp-event-location-input");
+        const rsvpDeadlineInput = document.getElementById("rsvp-deadline-input");
         const sessionPayload = {
             id: activeSavedEventId || ("evt_" + Date.now()),
             title: (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : currentFileName,
@@ -1242,7 +1259,10 @@ function saveLocalSession(fileName) {
             guestData: guestData,
             checkinTimestamps: checkinTimestamps,
             eventToken: activeEventToken || "",
+            eventOrgSecret: activeEventOrgSecret || "",
             eventDate: rsvpDateInput ? rsvpDateInput.value.trim() : "",
+            eventLocation: rsvpLocationInput ? rsvpLocationInput.value.trim() : "",
+            eventDeadline: rsvpDeadlineInput ? rsvpDeadlineInput.value.trim() : "",
             palette: localStorage.getItem("pro-event-palette") || "terracotta",
             accentColor: localStorage.getItem("pro-accent-color") || "#DE6443",
             savedAt: Date.now()
@@ -1267,9 +1287,14 @@ function restoreLocalSessionIfExists() {
             originalColumnsOrder = parsed.originalColumnsOrder || ["ID", "Invitado", "Cantidad", "Mesa", "VIP", "Teléfono", "Email", "Notas", "QR", "RSVP", "PasesConfirmados", "Restricciones", "EnvioEstado", "Asistencia"];
             checkinTimestamps = Array.isArray(parsed.checkinTimestamps) ? parsed.checkinTimestamps : [];
             activeEventToken = parsed.eventToken || "";
+            activeEventOrgSecret = parsed.eventOrgSecret || "";
             activeSavedEventId = parsed.id || ("evt_" + Date.now());
             const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+            const rsvpLocationInput = document.getElementById("rsvp-event-location-input");
+            const rsvpDeadlineInput = document.getElementById("rsvp-deadline-input");
             if (rsvpDateInput && parsed.eventDate) rsvpDateInput.value = parsed.eventDate;
+            if (rsvpLocationInput && parsed.eventLocation) rsvpLocationInput.value = parsed.eventLocation;
+            if (rsvpDeadlineInput && parsed.eventDeadline) rsvpDeadlineInput.value = parsed.eventDeadline;
             activateLoadedGuestSession(parsed.fileName || "Sesión Recuperada.xlsx");
             if (activeEventToken) {
                 attachRsvpLiveListener(activeEventToken);
@@ -1287,12 +1312,15 @@ function resetAppState() {
         dbRef.off();
         dbRef = null;
     }
+    detachAllRsvpListeners();
     stopScanner();
     guestData = [];
     originalWorkbook = null;
     activeSheetName = "";
     originalColumnsOrder = [];
     checkinTimestamps = [];
+    activeEventToken = "";
+    activeEventOrgSecret = "";
     localStorage.removeItem("pro-offline-session-backup");
     
     dropZone.classList.remove("hidden");
@@ -1465,8 +1493,67 @@ function toggleAttendance(id, revert = false) {
         renderGuestTable();
         resetResultDisplay();
     } else {
-        processCheckIn(guest, guest.quantity, "Manual");
+        if (String(guest.rsvpStatus || "").toLowerCase() === "declinado") {
+            displayDeclinedGuestWarning(guest);
+            return;
+        }
+        processCheckIn(guest, getEffectiveGuestMaxPasses(guest), "Manual");
     }
+}
+
+function getEffectiveGuestMaxPasses(guest) {
+    if (!guest) return 1;
+    const assigned = Math.max(1, parseInt(guest.quantity, 10) || 1);
+    if (String(guest.rsvpStatus || "").toLowerCase() === "confirmado") {
+        const conf = parseInt(guest.pasesConfirmados, 10);
+        if (!isNaN(conf) && conf > 0) return Math.min(assigned, conf);
+    }
+    return assigned;
+}
+
+function buildCombinedNotesAndDiet(guest) {
+    if (!guest) return "";
+    const parts = [];
+    const diet = String(guest.restricciones || "").trim();
+    if (diet && diet.toLowerCase() !== "sin restricciones") {
+        parts.push(`Dieta/Alergias: ${diet}`);
+    }
+    const notes = String(guest.notes || "").trim();
+    if (notes && notes !== diet) {
+        parts.push(notes);
+    }
+    return parts.join(" • ");
+}
+
+function displayDeclinedGuestWarning(guest) {
+    playSound("warning");
+    const combinedNotes = buildCombinedNotesAndDiet(guest);
+    displayResult(
+        "warning",
+        currentLang === "en" ? "⚠️ Guest Declined RSVP" : "⚠️ Invitado Declinó en RSVP",
+        guest.name,
+        guest.id,
+        `0 confirmados (de ${guest.quantity} asignados)`,
+        "RSVP: Declinado",
+        guest.table,
+        combinedNotes || "Este código marcó 'No asistiré'. Autoriza abajo solo si coordinación lo aprueba.",
+        null
+    );
+    if (partialCheckinBox && partialButtonsGroup) {
+        partialCheckinBox.classList.remove("hidden");
+        let btns = "";
+        const maxQ = Math.max(1, parseInt(guest.quantity, 10) || 1);
+        for (let i = 1; i <= maxQ; i++) {
+            btns += `<button class="partial-btn" onclick="forceCheckInDeclined('${guest.id}', ${i})">Autorizar ${i} pase${i > 1 ? "s" : ""}</button>`;
+        }
+        partialButtonsGroup.innerHTML = btns;
+    }
+}
+
+function forceCheckInDeclined(id, qty) {
+    const guest = guestData.find(g => g.id === id);
+    if (!guest) return;
+    processCheckIn(guest, qty, "Excepción RSVP");
 }
 
 function processCheckInById(id, qty) {
@@ -1480,15 +1567,17 @@ function processCheckIn(guest, qtyToCheckIn = null, source = "Escáner") {
     const guestIndex = guestData.findIndex(g => g.id === guest.id);
     if (guestIndex === -1) return;
 
-    const isFullCheckIn = (qtyToCheckIn === null || qtyToCheckIn >= guest.quantity);
+    const effectiveMax = getEffectiveGuestMaxPasses(guest);
+    const actualQty = qtyToCheckIn === null ? effectiveMax : qtyToCheckIn;
+    const isFullCheckIn = actualQty >= effectiveMax;
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const doorName = getCurrentDoorName();
 
     let attendanceStr = "";
-    if (isFullCheckIn) {
+    if (isFullCheckIn && effectiveMax === guest.quantity && actualQty === guest.quantity) {
         attendanceStr = `Sí (${time})`;
     } else {
-        attendanceStr = `Parcial (${qtyToCheckIn}/${guest.quantity} a las ${time})`;
+        attendanceStr = `Parcial (${actualQty}/${effectiveMax} conf. a las ${time})`;
     }
 
     guestData[guestIndex].attendance = attendanceStr;
@@ -1499,7 +1588,7 @@ function processCheckIn(guest, qtyToCheckIn = null, source = "Escáner") {
     // Registrar métrica de tiempo para velocidad
     checkinTimestamps.push({
         time: Date.now(),
-        qty: isFullCheckIn ? guest.quantity : qtyToCheckIn,
+        qty: actualQty,
         hour: time.split(":")[0] + ":00"
     });
     updateFlowRate();
@@ -1511,22 +1600,26 @@ function processCheckIn(guest, qtyToCheckIn = null, source = "Escáner") {
     updateDashboard();
     renderGuestTable();
 
-    // Mostrar tarjeta de resultado completa
+    const passesLabel = effectiveMax < guest.quantity
+        ? `${actualQty}/${effectiveMax} confirmados (${guest.quantity} asig.)`
+        : (isFullCheckIn ? String(actualQty) : `${actualQty}/${effectiveMax}`);
+
+    // Mostrar tarjeta de resultado completa con dieta/alergias
     displayResult(
         guest.isVip ? 'vip' : 'success',
         guest.isVip ? (currentLang === 'en' ? '👑 Welcome VIP Guest!' : '👑 ¡Bienvenido Invitado VIP!') : (currentLang === 'en' ? 'Successful Check-in!' : '¡Registro Exitoso!'),
         guest.name,
         guest.id,
-        isFullCheckIn ? guest.quantity : `${qtyToCheckIn}/${guest.quantity}`,
+        passesLabel,
         attendanceStr,
         guest.table,
-        guest.notes,
+        buildCombinedNotesAndDiet(guest),
         guest
     );
 
     // Audio & Voz Concierge
     playSound(guest.isVip ? 'vip' : 'success');
-    speakWelcome(guest, isFullCheckIn ? guest.quantity : qtyToCheckIn);
+    speakWelcome(guest, actualQty);
 }
 
 function setupSearchAndFilters() {
@@ -1672,10 +1765,12 @@ function onQrCodeSuccess(decodedText) {
 
     const hasAttended = guest.attendance && guest.attendance.toLowerCase().trim() !== "";
     if (hasAttended && !guest.attendance.includes("Parcial")) {
-        displayResult('warning', currentLang === 'en' ? 'Already Checked-In' : 'Asistencia Ya Registrada', guest.name, guest.id, guest.quantity, guest.attendance, guest.table, guest.notes, guest);
+        displayResult('warning', currentLang === 'en' ? 'Already Checked-In' : 'Asistencia Ya Registrada', guest.name, guest.id, getEffectiveGuestMaxPasses(guest), guest.attendance, guest.table, buildCombinedNotesAndDiet(guest), guest);
         playSound('warning');
+    } else if (!hasAttended && String(guest.rsvpStatus || "").toLowerCase() === "declinado") {
+        displayDeclinedGuestWarning(guest);
     } else {
-        processCheckIn(guest, guest.quantity, "Escáner");
+        processCheckIn(guest, getEffectiveGuestMaxPasses(guest), "Escáner");
     }
 }
 
@@ -1718,10 +1813,11 @@ function displayResult(type, title, name, id = "-", qty = "-", time = "-", table
     }
 
     if (partialCheckinBox && partialButtonsGroup) {
-        if (guestObj && guestObj.quantity > 1 && (!guestObj.attendance || guestObj.attendance.includes("Parcial"))) {
+        const effMax = guestObj ? getEffectiveGuestMaxPasses(guestObj) : 1;
+        if (guestObj && effMax > 1 && (!guestObj.attendance || guestObj.attendance.includes("Parcial"))) {
             partialCheckinBox.classList.remove("hidden");
             let btnsHtml = "";
-            for (let i = 1; i < guestObj.quantity; i++) {
+            for (let i = 1; i < effMax; i++) {
                 btnsHtml += `<button class="partial-btn" onclick="processCheckInById('${guestObj.id}', ${i})">${i} pase${i > 1 ? 's' : ''}</button>`;
             }
             partialButtonsGroup.innerHTML = btnsHtml;
@@ -1746,7 +1842,7 @@ function exportUpdatedExcel() {
     if (guestData.length === 0) return;
 
     const exportColumns = [...originalColumnsOrder];
-    ["Email", "RSVP", "PasesConfirmados", "Restricciones", "EnvioEstado", "Asistencia", "Puerta", "EnlaceRSVP"].forEach(col => {
+    ["Email", "RSVP", "PasesConfirmados", "Restricciones", "EnvioEstado", "Asistencia", "Puerta", "GuestToken", "EnlaceRSVP"].forEach(col => {
         if (!exportColumns.some(k => k.toLowerCase() === col.toLowerCase())) {
             exportColumns.push(col);
         }
@@ -1779,6 +1875,7 @@ function exportUpdatedExcel() {
         row[sentKey] = guest.envioEstado || "Pendiente";
         row[attendanceKey] = guest.attendance;
         row[doorKey] = guest.door || "";
+        row["GuestToken"] = guest.guestToken || "";
         row["EnlaceRSVP"] = activeEventToken && guest.guestToken ? buildGuestRsvpUrl(activeEventToken, guest.guestToken) : "";
         return row;
     });
@@ -2650,6 +2747,7 @@ function buildGuestRsvpUrl(evtToken, gstToken) {
 function setupRsvpAndMultiEventControls() {
     const publishBtn = document.getElementById("publish-rsvp-btn");
     const sendEmailBtn = document.getElementById("send-rsvp-emails-btn");
+    const sendRemindersBtn = document.getElementById("send-rsvp-reminders-btn");
     const openWaQueueBtn = document.getElementById("open-wa-queue-btn");
     const exportLinksBtn = document.getElementById("copy-rsvp-links-csv-btn");
     const closeWaQueueBtn = document.getElementById("close-wa-queue-btn");
@@ -2657,7 +2755,8 @@ function setupRsvpAndMultiEventControls() {
     const savedEventsSelect = document.getElementById("saved-events-select");
 
     if (publishBtn) publishBtn.addEventListener("click", publishEventForRsvp);
-    if (sendEmailBtn) sendEmailBtn.addEventListener("click", sendRsvpEmailsBatch);
+    if (sendEmailBtn) sendEmailBtn.addEventListener("click", () => sendRsvpEmailsBatch(false));
+    if (sendRemindersBtn) sendRemindersBtn.addEventListener("click", () => sendRsvpEmailsBatch(true));
     if (openWaQueueBtn) openWaQueueBtn.addEventListener("click", openWaQueueModal);
     if (exportLinksBtn) exportLinksBtn.addEventListener("click", exportUpdatedExcel);
     if (closeWaQueueBtn && waQueueModal) {
@@ -2675,6 +2774,7 @@ function refreshRsvpUiState() {
     const publishMsg = document.getElementById("rsvp-publish-msg");
     const statsBox = document.getElementById("rsvp-stats-summary");
     const sendEmailBtn = document.getElementById("send-rsvp-emails-btn");
+    const sendRemindersBtn = document.getElementById("send-rsvp-reminders-btn");
     const openWaQueueBtn = document.getElementById("open-wa-queue-btn");
     const exportLinksBtn = document.getElementById("copy-rsvp-links-csv-btn");
 
@@ -2682,6 +2782,7 @@ function refreshRsvpUiState() {
     if (!activeEventToken || guestData.length === 0) {
         if (statsBox) statsBox.classList.add("hidden");
         if (sendEmailBtn) sendEmailBtn.setAttribute("disabled", "true");
+        if (sendRemindersBtn) sendRemindersBtn.setAttribute("disabled", "true");
         if (openWaQueueBtn) openWaQueueBtn.setAttribute("disabled", "true");
         if (exportLinksBtn) exportLinksBtn.setAttribute("disabled", "true");
         return;
@@ -2701,9 +2802,12 @@ function refreshRsvpUiState() {
     if (elPend) elPend.textContent = String(pendingCnt);
     if (elDiet) elDiet.textContent = String(dietCnt);
 
-    publishMsg.innerHTML = `<i class="ti ti-circle-check text-success"></i> <strong>Portal RSVP Activo</strong> (ID: <code>${activeEventToken}</code>) — Escuchando confirmaciones y dietas en tiempo real.`;
+    const deadlineInput = document.getElementById("rsvp-deadline-input");
+    const deadlineTag = (deadlineInput && deadlineInput.value) ? ` • Cierre RSVP: <strong>${deadlineInput.value}</strong>` : "";
+    publishMsg.innerHTML = `<i class="ti ti-circle-check text-success"></i> <strong>Portal RSVP Activo</strong> (ID: <code>${activeEventToken}</code>)${deadlineTag} — Merge seguro y escucha en tiempo real activos.`;
     if (statsBox) statsBox.classList.remove("hidden");
     if (sendEmailBtn) sendEmailBtn.removeAttribute("disabled");
+    if (sendRemindersBtn) sendRemindersBtn.removeAttribute("disabled");
     if (openWaQueueBtn) openWaQueueBtn.removeAttribute("disabled");
     if (exportLinksBtn) exportLinksBtn.removeAttribute("disabled");
 }
@@ -2721,73 +2825,127 @@ async function publishEventForRsvp() {
     const btn = document.getElementById("publish-rsvp-btn");
     if (btn) {
         btn.setAttribute("disabled", "true");
-        btn.innerHTML = '<i class="ti ti-loader-2"></i> Publicando...';
+        btn.innerHTML = '<i class="ti ti-loader-2"></i> Sincronizando sin perder respuestas...';
     }
 
     try {
         if (!activeEventToken) {
-            activeEventToken = "evt_" + generateSecureToken(10);
+            activeEventToken = "evt_" + generateSecureToken(12);
+        }
+        if (!activeEventOrgSecret) {
+            activeEventOrgSecret = generateSecureToken(24);
         }
 
         const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+        const rsvpLocationInput = document.getElementById("rsvp-event-location-input");
+        const rsvpDeadlineInput = document.getElementById("rsvp-deadline-input");
+
         const metaPayload = {
             title: (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : "Evento Especial",
             date: rsvpDateInput ? rsvpDateInput.value.trim() : "",
+            location: rsvpLocationInput ? rsvpLocationInput.value.trim() : "",
+            deadline: rsvpDeadlineInput ? rsvpDeadlineInput.value.trim() : "",
             palette: localStorage.getItem("pro-event-palette") || "terracotta",
             accentColor: localStorage.getItem("pro-accent-color") || "#DE6443",
             logo: localStorage.getItem("pro-app-logo") || "",
             updatedAt: Date.now()
         };
 
-        const guestsMap = {};
-        guestData.forEach(g => {
-            if (!g.guestToken) g.guestToken = generateSecureToken(10);
-            guestsMap[g.guestToken] = {
-                id: g.id,
-                name: g.name,
-                quantity: g.quantity || 1,
-                table: g.table || "-",
-                isVip: Boolean(g.isVip),
-                qrValue: g.qrValue || g.id,
-                rsvpStatus: g.rsvpStatus || "Pendiente",
-                pasesConfirmados: g.pasesConfirmados || 0,
-                restriccionResumen: g.restricciones || ""
-            };
-        });
+        const db = firebase.database();
+        try { await db.ref(`rsvp_secrets/${activeEventToken}`).set(activeEventOrgSecret); } catch (e) {}
+        try { await db.ref(`rsvp_org_sessions/${activeEventToken}`).set({ secret: activeEventOrgSecret, expiresAt: Date.now() + 60000 }); } catch (e) {}
+        await db.ref(`rsvp_publico/${activeEventToken}/meta`).set(metaPayload);
 
-        await firebase.database().ref(`rsvp_publico/${activeEventToken}`).set({
-            meta: metaPayload,
-            invitados: guestsMap
-        });
+        // Merge seguro por invitado: jamás sobrescribe confirmaciones existentes en la nube
+        const batchSize = 25;
+        for (let i = 0; i < guestData.length; i += batchSize) {
+            const slice = guestData.slice(i, i + batchSize);
+            await Promise.all(slice.map(async (g) => {
+                if (!g.guestToken) g.guestToken = generateSecureToken(12);
+                const guestRef = db.ref(`rsvp_publico/${activeEventToken}/invitados/${g.guestToken}`);
+                let existing = null;
+                try {
+                    const snap = await guestRef.once("value");
+                    existing = snap.val();
+                } catch (e) {}
+
+                const hasRemoteResponse = existing && (existing.rsvpStatus === "Confirmado" || existing.rsvpStatus === "Declinado");
+                if (hasRemoteResponse) {
+                    g.rsvpStatus = existing.rsvpStatus;
+                    g.pasesConfirmados = parseInt(existing.pasesConfirmados, 10) || 0;
+                    g.restricciones = existing.restriccionResumen || (Array.isArray(existing.restricciones) ? existing.restricciones.join(", ") : g.restricciones);
+                }
+
+                const mergedGuest = {
+                    id: g.id,
+                    name: g.name,
+                    quantity: g.quantity || 1,
+                    table: g.table || "-",
+                    isVip: Boolean(g.isVip),
+                    email: g.email || (existing && existing.email ? existing.email : ""),
+                    qrValue: g.qrValue || g.id,
+                    rsvpStatus: hasRemoteResponse ? existing.rsvpStatus : (g.rsvpStatus || "Pendiente"),
+                    pasesConfirmados: hasRemoteResponse ? (parseInt(existing.pasesConfirmados, 10) || 0) : (g.pasesConfirmados || 0),
+                    restricciones: hasRemoteResponse && Array.isArray(existing.restricciones) ? existing.restricciones : [],
+                    notasDieta: hasRemoteResponse && existing.notasDieta ? existing.notasDieta : "",
+                    restriccionResumen: hasRemoteResponse ? (existing.restriccionResumen || "") : (g.restricciones || ""),
+                    updatedAt: hasRemoteResponse && existing.updatedAt ? existing.updatedAt : Date.now()
+                };
+                await guestRef.set(mergedGuest);
+            }));
+        }
 
         attachRsvpLiveListener(activeEventToken);
         saveLocalSession();
+        renderGuestTable();
         refreshRsvpUiState();
         playSound("success");
-        alert(`¡Portal RSVP publicado con éxito!\n\nYa puedes enviar las invitaciones automáticas por correo o usar la cola rápida de WhatsApp.`);
+        alert(`¡Portal RSVP publicado y sincronizado con éxito!\n\nLas respuestas existentes fueron preservadas. Ya puedes enviar invitaciones o recordatorios automáticos.`);
     } catch (err) {
         console.error("Error publicando RSVP:", err);
         alert("Error al publicar el evento en la nube. Verifica tu conexión a internet.");
     } finally {
+        if (isFirebaseActive && activeEventToken && activeEventOrgSecret) {
+            try {
+                await firebase.database().ref(`rsvp_org_sessions/${activeEventToken}`).set({
+                    secret: activeEventOrgSecret,
+                    expiresAt: 0
+                });
+            } catch (e) {}
+        }
         if (btn) {
             btn.removeAttribute("disabled");
-            btn.innerHTML = '<i class="ti ti-cloud-upload"></i> Actualizar Portal RSVP';
+            btn.innerHTML = '<i class="ti ti-cloud-upload"></i> Publicar / Sincronizar Portal RSVP Seguro';
         }
+    }
+}
+
+function detachAllRsvpListeners() {
+    if (rsvpDbRef) {
+        rsvpDbRef.off();
+        rsvpDbRef = null;
+    }
+    if (Array.isArray(rsvpGuestRefs) && rsvpGuestRefs.length > 0) {
+        rsvpGuestRefs.forEach(ref => {
+            try { ref.off(); } catch (e) {}
+        });
+        rsvpGuestRefs = [];
     }
 }
 
 function attachRsvpLiveListener(evtToken) {
     if (!isFirebaseActive || !evtToken) return;
-    if (rsvpDbRef) {
-        rsvpDbRef.off();
-    }
-    rsvpDbRef = firebase.database().ref(`rsvp_publico/${evtToken}/invitados`);
-    rsvpDbRef.on("value", (snap) => {
-        const data = snap.val();
-        if (!data) return;
-        let changed = false;
-        guestData.forEach(g => {
-            const remote = g.guestToken ? data[g.guestToken] : null;
+    detachAllRsvpListeners();
+    const db = firebase.database();
+
+    // Escucha multiplexada por token individual (compatible con reglas de seguridad que bloquean listado masivo)
+    let debounceTimer = null;
+    guestData.forEach(g => {
+        if (!g.guestToken) return;
+        const ref = db.ref(`rsvp_publico/${evtToken}/invitados/${g.guestToken}`);
+        rsvpGuestRefs.push(ref);
+        ref.on("value", (snap) => {
+            const remote = snap.val();
             if (!remote) return;
             const newStatus = remote.rsvpStatus || "Pendiente";
             const newConf = parseInt(remote.pasesConfirmados, 10) || 0;
@@ -2796,18 +2954,19 @@ function attachRsvpLiveListener(evtToken) {
                 g.rsvpStatus = newStatus;
                 g.pasesConfirmados = newConf;
                 g.restricciones = newDiet;
-                changed = true;
+                if (remote.email && !g.email) g.email = remote.email;
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(() => {
+                    saveLocalSession();
+                    renderGuestTable();
+                    refreshRsvpUiState();
+                }, 180);
             }
         });
-        if (changed) {
-            saveLocalSession();
-            renderGuestTable();
-            refreshRsvpUiState();
-        }
     });
 }
 
-async function sendRsvpEmailsBatch() {
+async function sendRsvpEmailsBatch(isReminderMode = false) {
     if (!activeEventToken) {
         alert("Primero publica el evento para RSVP.");
         return;
@@ -2819,33 +2978,46 @@ async function sendRsvpEmailsBatch() {
         return;
     }
 
-    const pendingWithEmail = guestData.filter(g => g.email && g.email.includes("@") && g.envioEstado !== "Enviado");
-    if (pendingWithEmail.length === 0) {
-        alert("No hay invitados pendientes con correo electrónico válido.");
+    const targets = isReminderMode
+        ? guestData.filter(g => g.email && g.email.includes("@") && (!g.rsvpStatus || g.rsvpStatus === "Pendiente"))
+        : guestData.filter(g => g.email && g.email.includes("@") && g.envioEstado !== "Enviado");
+
+    if (targets.length === 0) {
+        alert(isReminderMode
+            ? "¡Excelente! No quedan invitados con correo en estado 'Pendiente' de confirmar."
+            : "No hay invitados pendientes de primer envío con correo electrónico válido.");
         return;
     }
 
-    if (!confirm(`Se enviarán ${pendingWithEmail.length} invitaciones RSVP por correo electrónico de forma automática. ¿Deseas continuar?`)) {
-        return;
-    }
+    const promptText = isReminderMode
+        ? `Se enviará un RECORDATORIO amable de confirmación a ${targets.length} invitados que aún no responden su RSVP. ¿Deseas continuar?`
+        : `Se enviarán ${targets.length} invitaciones RSVP por correo electrónico de forma automática. ¿Deseas continuar?`;
 
-    const btn = document.getElementById("send-rsvp-emails-btn");
+    if (!confirm(promptText)) return;
+
+    const btn = document.getElementById(isReminderMode ? "send-rsvp-reminders-btn" : "send-rsvp-emails-btn");
+    const originalHtml = btn ? btn.innerHTML : "";
     if (btn) {
         btn.setAttribute("disabled", "true");
-        btn.innerHTML = '<i class="ti ti-loader-2"></i> Enviando correos...';
+        btn.innerHTML = '<i class="ti ti-loader-2"></i> Enviando lote automático...';
     }
 
     const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+    const rsvpLocationInput = document.getElementById("rsvp-event-location-input");
+    const rsvpDeadlineInput = document.getElementById("rsvp-deadline-input");
     const eventMeta = {
         title: (appTitleDisplay && appTitleDisplay.textContent) ? appTitleDisplay.textContent : "Evento Especial",
         date: rsvpDateInput ? rsvpDateInput.value.trim() : "",
-        accent: localStorage.getItem("pro-accent-color") || "#DE6443"
+        location: rsvpLocationInput ? rsvpLocationInput.value.trim() : "",
+        deadline: rsvpDeadlineInput ? rsvpDeadlineInput.value.trim() : "",
+        accent: localStorage.getItem("pro-accent-color") || "#DE6443",
+        isReminder: Boolean(isReminderMode)
     };
 
     let totalSent = 0;
     try {
-        for (let i = 0; i < pendingWithEmail.length; i += 20) {
-            const chunk = pendingWithEmail.slice(i, i + 20).map(g => ({
+        for (let i = 0; i < targets.length; i += 20) {
+            const chunk = targets.slice(i, i + 20).map(g => ({
                 id: g.id,
                 name: g.name,
                 email: g.email,
@@ -2857,7 +3029,7 @@ async function sendRsvpEmailsBatch() {
                 method: "POST",
                 headers: { "Content-Type": "text/plain;charset=utf-8" },
                 body: JSON.stringify({
-                    action: "send_rsvp_emails",
+                    action: isReminderMode ? "send_rsvp_reminders" : "send_rsvp_emails",
                     key: key,
                     device: deviceId,
                     ts: Date.now(),
@@ -2871,7 +3043,9 @@ async function sendRsvpEmailsBatch() {
             }
             const sentSet = new Set(result.sentIds || []);
             guestData.forEach(g => {
-                if (sentSet.has(String(g.id))) g.envioEstado = "Enviado";
+                if (sentSet.has(String(g.id))) {
+                    g.envioEstado = isReminderMode ? "Recordatorio Enviado" : "Enviado";
+                }
             });
             totalSent += result.sentCount || 0;
         }
@@ -2879,14 +3053,14 @@ async function sendRsvpEmailsBatch() {
         saveLocalSession();
         renderGuestTable();
         playSound("success");
-        alert(`¡Envío completado! Se enviaron ${totalSent} invitaciones RSVP con éxito.`);
+        alert(`¡Envío completado! Se enviaron ${totalSent} ${isReminderMode ? "recordatorios" : "invitaciones"} RSVP con éxito.`);
     } catch (err) {
         console.error("Error enviando correos RSVP:", err);
         alert("No se pudo completar el envío automático: " + err.message);
     } finally {
         if (btn) {
             btn.removeAttribute("disabled");
-            btn.innerHTML = '<i class="ti ti-mail-forward"></i> Enviar Invitaciones por Correo (Automático)';
+            btn.innerHTML = originalHtml;
         }
     }
 }
@@ -2977,6 +3151,7 @@ function loadSavedEventById(eventId) {
         originalColumnsOrder = target.originalColumnsOrder || [];
         checkinTimestamps = target.checkinTimestamps || [];
         activeEventToken = target.eventToken || "";
+        activeEventOrgSecret = target.eventOrgSecret || "";
         activeSavedEventId = target.id;
 
         if (target.title && appTitleDisplay) {
@@ -2984,7 +3159,11 @@ function loadSavedEventById(eventId) {
             if (appTitleInput) appTitleInput.value = target.title;
         }
         const rsvpDateInput = document.getElementById("rsvp-event-date-input");
+        const rsvpLocationInput = document.getElementById("rsvp-event-location-input");
+        const rsvpDeadlineInput = document.getElementById("rsvp-deadline-input");
         if (rsvpDateInput) rsvpDateInput.value = target.eventDate || "";
+        if (rsvpLocationInput) rsvpLocationInput.value = target.eventLocation || "";
+        if (rsvpDeadlineInput) rsvpDeadlineInput.value = target.eventDeadline || "";
         if (target.accentColor) {
             localStorage.setItem("pro-event-palette", target.palette || "terracotta");
             localStorage.setItem("pro-accent-color", target.accentColor);

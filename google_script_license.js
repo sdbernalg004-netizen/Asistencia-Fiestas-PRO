@@ -1,29 +1,44 @@
 /**
  * ============================================================================
- * SERVIDOR DE LICENCIAS POR PERIODOS Y ENVÍO RSVP - ACCESOQR PRO (v9.0)
+ * SERVIDOR INTEGRAL ACCESOQR PRO v10.0 (LICENCIAS + STRIPE AUTO + RSVP MAILER)
  * ============================================================================
  * Desplegar en Google Apps Script vinculado a tu Hoja de Cálculo de Licencias.
  *
  * COLUMNAS DE GOOGLE SHEETS:
- *   Col A (0): Clave Licencia       (Ej. AQR-2026-XXXX)
- *   Col B (1): Cliente              (Nombre del comprador o agencia)
- *   Col C (2): Estado               ("activa" para habilitar; cualquier otro valor suspende)
- *   Col D (3): Dispositivos         (Auto-completado con IDs separados por coma)
- *   Col E (4): Límite Dispositivos  (Ej. 1, 2, 4)
- *   Col F (5): Límite Invitados     (Ej. 300, 600, 9999)
- *   Col G (6): Generar QR           ("SI" o "NO")
- *   Col H (7): TipoPlan             ("Mensual", "Trimestral", "Anual", "Evento Unico", "Vitalicia")
- *   Col I (8): FechaExpiracion      (YYYY-MM-DD o fecha de Sheets; vacío si es vitalicia)
- *   Col J (9): ReferenciaPago       (Opcional: ID de suscripción o nota de Stripe)
+ *   Col A (0):  Clave Licencia       (Ej. AQR-2026-8F4K)
+ *   Col B (1):  Cliente              (Nombre del comprador o agencia)
+ *   Col C (2):  Estado               ("activa", "vencida", "suspendida")
+ *   Col D (3):  Dispositivos         (IDs autorizados separados por coma)
+ *   Col E (4):  Límite Dispositivos  (1, 2, 4...)
+ *   Col F (5):  Límite Invitados     (300, 600, 9999)
+ *   Col G (6):  Generar QR           ("SI" o "NO")
+ *   Col H (7):  TipoPlan             ("Mensual", "Trimestral", "Anual", "Evento 300", etc.)
+ *   Col I (8):  FechaExpiracion      (YYYY-MM-DD; vacío si es vitalicia)
+ *   Col J (9):  ReferenciaPago       ("cs_live_...|sub_..." para idempotencia y renovación)
+ *   Col K (10): EmailCliente         (Correo del comprador para upgrades y avisos)
  *
- * MEDIDAS DE SEGURIDAD:
- *   1. Rate Limiting anti-fuerza bruta (máx. 5 intentos por 10 minutos).
- *   2. Payload Base64 UTF-8 + verificación de Timestamp (anti-replay 15 min).
- *   3. Control de concurrencia con LockService.
- *   4. Periodo de gracia automático de 24 horas tras FechaExpiracion para no
- *      interrumpir eventos nocturnos.
- *   5. Acción autenticada `send_rsvp_emails` para envío masivo de invitaciones RSVP.
+ * ACTIVACIÓN DEL PILOTO AUTOMÁTICO DE STRIPE (UNA SOLA VEZ):
+ *   1. En Apps Script -> Configuración del Proyecto (icono engrane) -> Propiedades de secuencia de comandos:
+ *      Agrega la propiedad:  STRIPE_SECRET_KEY  =  rk_live_... (o sk_live_...)
+ *   2. En el editor de Apps Script, selecciona la función `installAutomaticTriggers`
+ *      arriba y pulsa "Ejecutar" una vez. ¡Listo! Las claves se emiten, envían,
+ *      renuevan y vencen 100% solas las 24 horas.
  */
+
+var ACCESOQR_PRICE_MAP = {
+  // Planes por Periodo (Suscripciones Recurrentes MXN)
+  "price_1Ukn80Fi9hHlmt3lE8AHA61h": { planType: "Mensual", deviceLimit: 4, guestLimit: 9999, allowQrGen: "SI", durationDays: 31 },
+  "price_1Ukn80Fi9hHlmt3lp8qvPqfa": { planType: "Trimestral", deviceLimit: 4, guestLimit: 9999, allowQrGen: "SI", durationDays: 92 },
+  "price_1Ukn81Fi9hHlmt3lrgZQVPUj": { planType: "Anual", deviceLimit: 4, guestLimit: 9999, allowQrGen: "SI", durationDays: 366 },
+  // Planes por Evento Único
+  "price_1Tw3lIFi9hHlmt3lqZP37FPX": { planType: "Boda Íntima (Solo Escáner)", deviceLimit: 1, guestLimit: 300, allowQrGen: "NO", durationDays: 60 },
+  "price_1Tw5GMFi9hHlmt3lDVR4m173": { planType: "Boda Íntima Completo", deviceLimit: 2, guestLimit: 300, allowQrGen: "SI", durationDays: 90 },
+  "price_1Tw5DkFi9hHlmt3lKdhtOe8a": { planType: "Gran Boda (Solo Escáner)", deviceLimit: 2, guestLimit: 600, allowQrGen: "NO", durationDays: 90 },
+  "price_1Tw5H7Fi9hHlmt3ltV1KcQEO": { planType: "Gran Boda Completo", deviceLimit: 2, guestLimit: 600, allowQrGen: "SI", durationDays: 120 },
+  "price_1TvNk7Fi9hHlmt3lkLhVHddP": { planType: "Licencia PRO Anual", deviceLimit: 4, guestLimit: 9999, allowQrGen: "SI", durationDays: 366 },
+  // Addon Celular Extra
+  "price_1Tw6F0Fi9hHlmt3liEi4WUCp": { planType: "ADDON_DEVICE", addDevices: 1 }
+};
 
 function doGet(e) {
   return handleLicenseRequest(e);
@@ -31,6 +46,23 @@ function doGet(e) {
 
 function doPost(e) {
   return handleLicenseRequest(e);
+}
+
+/**
+ * Ejecuta esta función UNA SOLA VEZ desde el editor de Apps Script para activar
+ * el sincronizador automático de pagos y renovaciones de Stripe cada 15 minutos.
+ */
+function installAutomaticTriggers() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === "syncStripePaymentsAndSubscriptions") {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger("syncStripePaymentsAndSubscriptions")
+    .timeBased()
+    .everyMinutes(15)
+    .create();
 }
 
 function parseExpirationDate_(rawVal) {
@@ -69,14 +101,296 @@ function escapeHtml_(str) {
     .replace(/"/g, "&quot;");
 }
 
-function buildRsvpEmailHtml_(guest, eventMeta) {
+function generateLicenseKeyCode_() {
+  var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  var seg1 = "";
+  var seg2 = "";
+  for (var i = 0; i < 4; i++) {
+    seg1 += chars.charAt(Math.floor(Math.random() * chars.length));
+    seg2 += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  var year = new Date().getFullYear();
+  return "AQR-" + year + "-" + seg1 + seg2;
+}
+
+function getStripeApiKey_() {
+  try {
+    return PropertiesService.getScriptProperties().getProperty("STRIPE_SECRET_KEY") || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function stripeGet_(path, stripeKey) {
+  var url = "https://api.stripe.com/v1" + path;
+  var resp = UrlFetchApp.fetch(url, {
+    method: "get",
+    headers: { "Authorization": "Bearer " + stripeKey },
+    muteHttpExceptions: true
+  });
+  var code = resp.getResponseCode();
+  var body = JSON.parse(resp.getContentText() || "{}");
+  if (code < 200 || code >= 300) {
+    throw new Error((body.error && body.error.message) ? body.error.message : ("Stripe HTTP " + code));
+  }
+  return body;
+}
+
+function sendLicenseWelcomeEmail_(email, clientName, licenseKey, planType, expiresIso, deviceLimit, guestLimit) {
+  if (!email || email.indexOf("@") === -1) return;
+  try {
+    if (MailApp.getRemainingDailyQuota() <= 0) return;
+    var appUrl = "https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/";
+    var capLabel = guestLimit >= 9999 ? "Eventos e invitados ilimitados" : ("Hasta " + guestLimit + " invitados");
+    var expLabel = expiresIso ? expiresIso : "Vitalicia";
+    var html =
+      '<!DOCTYPE html><html><body style="margin:0;padding:0;background:#1A1412;font-family:Arial,sans-serif;color:#F5EDE6;">' +
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#1A1412;padding:32px 16px;"><tr><td align="center">' +
+      '<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#271E1C;border-radius:16px;overflow:hidden;border:1px solid rgba(222,100,67,0.35);">' +
+      '<tr><td style="height:6px;background:#DE6443;"></td></tr>' +
+      '<tr><td style="padding:32px 28px;text-align:center;">' +
+      '<p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#DE6443;font-weight:700;">ACCESOQR PRO • ACTIVACIÓN AUTOMÁTICA</p>' +
+      '<h1 style="margin:0 0 12px;font-size:24px;color:#F5EDE6;font-family:Georgia,serif;">¡Gracias por tu compra, ' + escapeHtml_(clientName || "Organizador") + '!</h1>' +
+      '<p style="margin:0 0 20px;font-size:14px;color:#D4C5BC;">Aquí tienes tu clave oficial para desbloquear tus herramientas de inmediato:</p>' +
+      '<div style="background:#1A1412;border:2px dashed #DE6443;border-radius:12px;padding:18px;margin:0 0 22px;">' +
+      '<span style="display:block;font-size:11px;color:#A89890;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:6px;">TU CLAVE DE ACTIVACIÓN</span>' +
+      '<strong style="font-size:24px;letter-spacing:2px;color:#DE6443;font-family:monospace;">' + escapeHtml_(licenseKey) + '</strong>' +
+      '</div>' +
+      '<div style="text-align:left;background:rgba(0,0,0,0.22);border-radius:10px;padding:14px 18px;margin-bottom:24px;font-size:13px;color:#D4C5BC;line-height:1.7;">' +
+      '• <strong>Plan activo:</strong> ' + escapeHtml_(planType) + '<br>' +
+      '• <strong>Capacidad:</strong> ' + escapeHtml_(capLabel) + '<br>' +
+      '• <strong>Dispositivos simultáneos:</strong> ' + deviceLimit + '<br>' +
+      '• <strong>Vigencia actual:</strong> ' + escapeHtml_(expLabel) +
+      '</div>' +
+      '<a href="' + appUrl + '" style="display:inline-block;background:#DE6443;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:15px;padding:14px 28px;border-radius:999px;">Abrir AccesoQR PRO y Activar</a>' +
+      '</td></tr></table></td></tr></table></body></html>';
+
+    MailApp.sendEmail({
+      to: email,
+      subject: "Tu Clave de Activación AccesoQR PRO — " + licenseKey,
+      body: "Hola " + (clientName || "") + ",\n\nTu clave de activación AccesoQR PRO (" + planType + ") es: " + licenseKey + "\nVigencia: " + expLabel + "\n\nAbre la aplicación aquí: " + appUrl,
+      htmlBody: html,
+      name: "AccesoQR PRO"
+    });
+  } catch (e) {}
+}
+
+/**
+ * Procesa una Checkout Session de Stripe de forma idempotente (ignora otros productos ajenos a AccesoQR).
+ */
+function provisionStripeCheckoutSession_(session, sheet) {
+  if (!session || session.payment_status !== "paid") {
+    return { success: false, message: "El pago aún no figura como liquidado en Stripe." };
+  }
+
+  var lineItems = (session.line_items && session.line_items.data) ? session.line_items.data : [];
+  var matchedPlan = null;
+  for (var i = 0; i < lineItems.length; i++) {
+    var priceId = lineItems[i].price && lineItems[i].price.id ? lineItems[i].price.id : "";
+    if (ACCESOQR_PRICE_MAP[priceId]) {
+      matchedPlan = ACCESOQR_PRICE_MAP[priceId];
+      break;
+    }
+  }
+
+  // Ignorar sesiones de otros sistemas en la misma cuenta de Stripe (ej. CENEVAL / Gestión Escolar)
+  if (!matchedPlan) {
+    return { success: false, ignoredOtherProduct: true, message: "Sesión perteneciente a otro producto." };
+  }
+
+  var sessionId = String(session.id);
+  var subObj = session.subscription;
+  var subId = "";
+  var periodEndDate = null;
+  if (subObj) {
+    subId = typeof subObj === "string" ? subObj : String(subObj.id || "");
+    if (typeof subObj === "object" && subObj.current_period_end) {
+      periodEndDate = new Date(subObj.current_period_end * 1000);
+    }
+  }
+
+  var custDetails = session.customer_details || {};
+  var customerEmail = String(custDetails.email || session.customer_email || "").trim().toLowerCase();
+  var customerName = String(custDetails.name || customerEmail || "Cliente Stripe").trim();
+
+  var data = sheet.getDataRange().getValues();
+
+  // 1. Verificación de Idempotencia: ¿Ya se procesó este sessionId?
+  for (var r = 1; r < data.length; r++) {
+    var refCol = String(data[r][9] || "");
+    if (refCol.indexOf(sessionId) !== -1) {
+      return {
+        success: true,
+        alreadyIssued: true,
+        licenseKey: String(data[r][0]),
+        client: String(data[r][1]),
+        deviceLimit: parseInt(data[r][4], 10) || 1,
+        guestLimit: parseInt(data[r][5], 10) || 9999,
+        planType: String(data[r][7] || ""),
+        expiresAt: formatIsoDate_(parseExpirationDate_(data[r][8])),
+        email: String(data[r][10] || customerEmail)
+      };
+    }
+  }
+
+  // 2. Caso Addon Celular Extra (+1 dispositivo a la licencia activa del cliente)
+  if (matchedPlan.planType === "ADDON_DEVICE") {
+    for (var k = data.length - 1; k >= 1; k--) {
+      var rowEmail = String(data[k][10] || "").trim().toLowerCase();
+      var rowStatus = String(data[k][2] || "").trim().toLowerCase();
+      if (customerEmail && rowEmail === customerEmail && rowStatus === "activa") {
+        var newLim = (parseInt(data[k][4], 10) || 1) + (matchedPlan.addDevices || 1);
+        var prevRef = String(data[k][9] || "");
+        sheet.getRange(k + 1, 5).setValue(newLim);
+        sheet.getRange(k + 1, 10).setValue(prevRef ? (prevRef + "," + sessionId) : sessionId);
+        return {
+          success: true,
+          addonApplied: true,
+          licenseKey: String(data[k][0]),
+          deviceLimit: newLim,
+          planType: String(data[k][7] || "Licencia PRO") + " (+1 Celular Extra)",
+          expiresAt: formatIsoDate_(parseExpirationDate_(data[k][8])),
+          email: customerEmail
+        };
+      }
+    }
+  }
+
+  // 3. Emitir Nueva Licencia
+  var newKey = generateLicenseKeyCode_();
+  var expDate = periodEndDate;
+  if (!expDate && matchedPlan.durationDays) {
+    expDate = new Date(Date.now() + matchedPlan.durationDays * 24 * 60 * 60 * 1000);
+  }
+  var expiresIso = formatIsoDate_(expDate) || "";
+  var refVal = subId ? (sessionId + "|" + subId) : sessionId;
+
+  sheet.appendRow([
+    newKey,
+    customerName,
+    "activa",
+    "",
+    matchedPlan.deviceLimit || 1,
+    matchedPlan.guestLimit || 9999,
+    matchedPlan.allowQrGen || "SI",
+    matchedPlan.planType || "Licencia PRO",
+    expiresIso,
+    refVal,
+    customerEmail
+  ]);
+
+  sendLicenseWelcomeEmail_(
+    customerEmail,
+    customerName,
+    newKey,
+    matchedPlan.planType,
+    expiresIso,
+    matchedPlan.deviceLimit || 1,
+    matchedPlan.guestLimit || 9999
+  );
+
+  return {
+    success: true,
+    licenseKey: newKey,
+    client: customerName,
+    deviceLimit: matchedPlan.deviceLimit || 1,
+    guestLimit: matchedPlan.guestLimit || 9999,
+    planType: matchedPlan.planType,
+    expiresAt: expiresIso,
+    email: customerEmail
+  };
+}
+
+function handleClaimStripeLicense_(sessionId) {
+  var stripeKey = getStripeApiKey_();
+  if (!stripeKey) {
+    return {
+      success: false,
+      manualFallback: true,
+      message: "Configura STRIPE_SECRET_KEY en Propiedades del Script para entrega instantánea en pantalla."
+    };
+  }
+  if (!sessionId || sessionId.indexOf("cs_") !== 0) {
+    return { success: false, message: "ID de sesión de pago inválido." };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var session = stripeGet_("/checkout/sessions/" + encodeURIComponent(sessionId) + "?expand[]=line_items&expand[]=subscription", stripeKey);
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    return provisionStripeCheckoutSession_(session, sheet);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Cron automático cada 15 minutos:
+ *  1) Emite claves de sesiones pagadas si el cliente cerró el navegador antes de gracias.html.
+ *  2) Sincroniza renovaciones y cancelaciones de suscripciones Mensual/Trimestral/Anual.
+ */
+function syncStripePaymentsAndSubscriptions() {
+  var stripeKey = getStripeApiKey_();
+  if (!stripeKey) return;
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+
+    // A) Revisar últimas 20 sesiones pagadas
+    var sessionsList = stripeGet_("/checkout/sessions?limit=20&status=complete&expand[]=data.line_items&expand[]=data.subscription", stripeKey);
+    var sessions = sessionsList.data || [];
+    for (var i = 0; i < sessions.length; i++) {
+      if (sessions[i].payment_status === "paid") {
+        provisionStripeCheckoutSession_(sessions[i], sheet);
+      }
+    }
+
+    // B) Sincronizar vigencia de suscripciones recurrentes existentes (sub_...)
+    var data = sheet.getDataRange().getValues();
+    for (var r = 1; r < data.length; r++) {
+      var refStr = String(data[r][9] || "");
+      var subMatch = refStr.match(/sub_[A-Za-z0-9_]+/);
+      if (!subMatch) continue;
+
+      try {
+        var sub = stripeGet_("/subscriptions/" + subMatch[0], stripeKey);
+        var currentStatus = String(data[r][2] || "").trim().toLowerCase();
+        if (sub.status === "active" || sub.status === "trialing") {
+          var newExpIso = formatIsoDate_(new Date(sub.current_period_end * 1000));
+          var oldExpIso = formatIsoDate_(parseExpirationDate_(data[r][8]));
+          if (newExpIso && newExpIso !== oldExpIso) {
+            sheet.getRange(r + 1, 9).setValue(newExpIso);
+          }
+          if (currentStatus === "vencida") {
+            sheet.getRange(r + 1, 3).setValue("activa");
+          }
+        } else if (sub.status === "canceled" || sub.status === "unpaid" || sub.status === "incomplete_expired") {
+          if (currentStatus === "activa") {
+            sheet.getRange(r + 1, 3).setValue("vencida");
+          }
+        }
+      } catch (subErr) {}
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function buildRsvpEmailHtml_(guest, eventMeta, isReminder) {
   var eventTitle = escapeHtml_(eventMeta.title || "Nuestro Evento");
   var eventDate = escapeHtml_(eventMeta.date || "");
+  var eventLocation = escapeHtml_(eventMeta.location || "");
+  var deadline = escapeHtml_(eventMeta.deadline || "");
   var accent = /^#[0-9A-Fa-f]{6}$/.test(String(eventMeta.accent || "")) ? eventMeta.accent : "#DE6443";
   var guestName = escapeHtml_(guest.name || "Invitado Especial");
   var passes = parseInt(guest.quantity, 10) || 1;
   var passesLabel = passes === 1 ? "1 pase asignado" : passes + " pases asignados";
   var rsvpUrl = String(guest.rsvpUrl || "").trim();
+  var headerTag = isReminder ? "RECORDATORIO AMABLE DE CONFIRMACIÓN" : "INVITACIÓN &amp; CONFIRMACIÓN DE ASISTENCIA";
 
   return (
     '<!DOCTYPE html><html><body style="margin:0;padding:0;background:#1A1412;font-family:Arial,Helvetica,sans-serif;color:#F5EDE6;">' +
@@ -85,21 +399,27 @@ function buildRsvpEmailHtml_(guest, eventMeta) {
     '<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#271E1C;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);">' +
     '<tr><td style="height:6px;background:' + accent + ';"></td></tr>' +
     '<tr><td style="padding:32px 28px;text-align:center;">' +
-    '<p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:' + accent + ';font-weight:700;">INVITACIÓN &amp; CONFIRMACIÓN DE ASISTENCIA</p>' +
+    '<p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:' + accent + ';font-weight:700;">' + headerTag + '</p>' +
     '<h1 style="margin:0 0 8px;font-size:26px;color:#F5EDE6;font-family:Georgia,serif;">' + eventTitle + '</h1>' +
-    (eventDate ? '<p style="margin:0 0 22px;font-size:14px;color:#D4C5BC;">' + eventDate + '</p>' : '<div style="height:14px;"></div>') +
+    (eventDate ? '<p style="margin:0 0 6px;font-size:14px;color:#D4C5BC;">' + eventDate + '</p>' : '') +
+    (eventLocation ? '<p style="margin:0 0 18px;font-size:13px;color:#A89890;">Ubicación: ' + eventLocation + '</p>' : '<div style="height:14px;"></div>') +
     '<div style="background:#1A1412;border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:20px;margin:0 0 24px;text-align:left;">' +
     '<p style="margin:0 0 8px;font-size:16px;color:#F5EDE6;">Hola <strong>' + guestName + '</strong>,</p>' +
-    '<p style="margin:0 0 10px;font-size:14px;line-height:1.6;color:#D4C5BC;">Nos encantará contar con tu presencia. Hemos reservado <strong style="color:#F5EDE6;">' + passesLabel + '</strong> para ti.</p>' +
-    '<p style="margin:0;font-size:14px;line-height:1.6;color:#D4C5BC;">Confirma cuántos lugares utilizarás e indícanos si tienes alguna <strong style="color:#F5EDE6;">restricción alimenticia o alergia</strong>. Al confirmar recibirás tu <strong style="color:#F5EDE6;">Pase VIP con código QR</strong> al instante.</p>' +
-    '</div>' +
+    '<p style="margin:0 0 10px;font-size:14px;line-height:1.6;color:#D4C5BC;">' +
+    (isReminder
+      ? 'Aún tenemos reservados <strong style="color:#F5EDE6;">' + passesLabel + '</strong> para ti y nos ayudará muchísimo contar con tu confirmación.'
+      : 'Nos encantará contar con tu presencia. Hemos reservado <strong style="color:#F5EDE6;">' + passesLabel + '</strong> para ti.') +
+    '</p>' +
+    '<p style="margin:0;font-size:14px;line-height:1.6;color:#D4C5BC;">Confirma cuántos lugares utilizarás e indícanos si tienes alguna <strong style="color:#F5EDE6;">restricción alimenticia o alergia</strong>. Al confirmar recibirás tu <strong style="color:#F5EDE6;">Pase VIP con código QR</strong> al instante.' +
+    (deadline ? ' <br><span style="color:' + accent + ';font-weight:700;">Fecha límite: ' + deadline + '</span>' : '') +
+    '</p></div>' +
     '<a href="' + escapeHtml_(rsvpUrl) + '" style="display:inline-block;background:' + accent + ';color:#FFFFFF;text-decoration:none;font-weight:700;font-size:15px;padding:14px 28px;border-radius:999px;">Confirmar Asistencia y Obtener Pase VIP</a>' +
-    '<p style="margin:22px 0 0;font-size:12px;color:#A89890;">Si el botón no abre, copia este enlace en tu navegador:<br><span style="color:#D4C5BC;word-break:break-all;">' + escapeHtml_(rsvpUrl) + '</span></p>' +
+    '<p style="margin:22px 0 0;font-size:12px;color:#A89890;">Enlace directo:<br><span style="color:#D4C5BC;word-break:break-all;">' + escapeHtml_(rsvpUrl) + '</span></p>' +
     '</td></tr></table></td></tr></table></body></html>'
   );
 }
 
-function handleSendRsvpEmails_(params) {
+function handleSendRsvpEmails_(params, isReminder) {
   var recipients = params.recipients || [];
   var eventMeta = params.eventMeta || {};
   if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -110,7 +430,7 @@ function handleSendRsvpEmails_(params) {
   if (remaining <= 0) {
     return {
       success: false,
-      message: "Se alcanzó el límite diario de correos de tu cuenta de Google (" + remaining + " restantes). Intenta mañana o usa la cola rápida de WhatsApp."
+      message: "Se alcanzó el límite diario de correos de tu cuenta de Google. Intenta mañana o usa la cola rápida de WhatsApp."
     };
   }
 
@@ -126,11 +446,12 @@ function handleSendRsvpEmails_(params) {
       continue;
     }
     try {
-      var subject = "Confirmación de Asistencia y Pase VIP — " + (eventMeta.title || "Evento");
-      var htmlBody = buildRsvpEmailHtml_(g, eventMeta);
+      var prefix = isReminder ? "Recordatorio de Confirmación — " : "Confirmación de Asistencia y Pase VIP — ";
+      var subject = prefix + (eventMeta.title || "Evento");
+      var htmlBody = buildRsvpEmailHtml_(g, eventMeta, isReminder);
       var plainBody =
         "Hola " + (g.name || "Invitado") + ",\n\n" +
-        "Confirma tu asistencia, cantidad de pases y restricciones alimenticias para " + (eventMeta.title || "el evento") + " en el siguiente enlace:\n" +
+        "Confirma tu asistencia, cantidad de pases y restricciones alimenticias para " + (eventMeta.title || "el evento") + " aquí:\n" +
         (g.rsvpUrl || "") + "\n\nAl confirmar recibirás tu Pase VIP con código QR de inmediato.";
 
       MailApp.sendEmail({
@@ -152,8 +473,55 @@ function handleSendRsvpEmails_(params) {
     sentCount: sentIds.length,
     failed: failed,
     remainingQuota: MailApp.getRemainingDailyQuota(),
-    message: "Se enviaron " + sentIds.length + " invitaciones por correo."
+    message: "Se enviaron " + sentIds.length + " correos."
   };
+}
+
+function handleSendGuestVipConfirmation_(params) {
+  var email = String(params.email || "").trim();
+  if (!email || email.indexOf("@") === -1) {
+    return { success: false, message: "Correo no proporcionado." };
+  }
+  if (MailApp.getRemainingDailyQuota() <= 0) {
+    return { success: false, message: "Cuota diaria agotada." };
+  }
+  var meta = params.eventMeta || {};
+  var accent = /^#[0-9A-Fa-f]{6}$/.test(String(meta.accent || "")) ? meta.accent : "#DE6443";
+  var title = escapeHtml_(meta.title || "Evento Especial");
+  var guestName = escapeHtml_(params.guestName || "Invitado");
+  var qty = parseInt(params.pasesConfirmados, 10) || 1;
+  var table = escapeHtml_(params.table || "General");
+  var qrCode = escapeHtml_(params.qrCode || "");
+  var diet = escapeHtml_(params.restricciones || "Sin restricciones");
+  var passUrl = escapeHtml_(params.passUrl || "");
+
+  var html =
+    '<!DOCTYPE html><html><body style="margin:0;padding:0;background:#1A1412;font-family:Arial,sans-serif;color:#F5EDE6;">' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#1A1412;padding:28px 14px;"><tr><td align="center">' +
+    '<table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;background:#271E1C;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);">' +
+    '<tr><td style="height:6px;background:' + accent + ';"></td></tr>' +
+    '<tr><td style="padding:28px 24px;text-align:center;">' +
+    '<p style="margin:0 0 6px;font-size:12px;letter-spacing:2px;color:#34D399;font-weight:700;">¡ASISTENCIA CONFIRMADA!</p>' +
+    '<h1 style="margin:0 0 14px;font-size:24px;color:#F5EDE6;font-family:Georgia,serif;">' + title + '</h1>' +
+    '<div style="background:#1A1412;border-radius:12px;padding:16px 18px;text-align:left;font-size:14px;color:#D4C5BC;line-height:1.7;margin-bottom:22px;">' +
+    '• <strong>Invitado:</strong> ' + guestName + '<br>' +
+    '• <strong>Lugares confirmados:</strong> ' + qty + '<br>' +
+    '• <strong>Mesa / Zona:</strong> ' + table + '<br>' +
+    '• <strong>Código ID:</strong> ' + qrCode + '<br>' +
+    '• <strong>Dieta / Alergias:</strong> ' + diet +
+    '</div>' +
+    '<a href="' + passUrl + '" style="display:inline-block;background:' + accent + ';color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 24px;border-radius:999px;">Ver y Descargar mi Pase VIP QR</a>' +
+    '</td></tr></table></td></tr></table></body></html>';
+
+  MailApp.sendEmail({
+    to: email,
+    subject: "Tu Pase VIP Confirmado — " + (meta.title || "Evento"),
+    body: "Hola " + (params.guestName || "") + ", tu asistencia (" + qty + " lugares, Mesa " + (params.table || "General") + ") quedó confirmada. Abre tu Pase VIP QR en cualquier momento aquí: " + (params.passUrl || ""),
+    htmlBody: html,
+    name: meta.title || "AccesoQR PRO"
+  });
+
+  return { success: true };
 }
 
 function handleLicenseRequest(e) {
@@ -183,9 +551,18 @@ function handleLicenseRequest(e) {
       } catch (decErr) {}
     }
 
+    var action = String(params.action || "validate").trim();
+
+    // Acciones públicas controladas (no requieren clave previa del organizador):
+    if (action === "claim_stripe_license") {
+      return output.setContent(JSON.stringify(handleClaimStripeLicense_(String(params.session_id || "").trim())));
+    }
+    if (action === "send_guest_vip_confirmation") {
+      return output.setContent(JSON.stringify(handleSendGuestVipConfirmation_(params)));
+    }
+
     var licenseKey = String(params.key || "").trim();
     var deviceId = String(params.device || "").trim();
-    var action = String(params.action || "validate").trim();
 
     if (!licenseKey || !deviceId) {
       return output.setContent(JSON.stringify({
@@ -260,7 +637,7 @@ function handleLicenseRequest(e) {
 
     if (expDate) {
       var nowMs = Date.now();
-      var graceMs = 24 * 60 * 60 * 1000; // 24 horas de cortesía para no cortar eventos de madrugada
+      var graceMs = 24 * 60 * 60 * 1000;
       var diffDays = Math.ceil((expDate.getTime() - nowMs) / (24 * 60 * 60 * 1000));
       daysRemaining = diffDays;
       if (nowMs > expDate.getTime() + graceMs) {
@@ -271,8 +648,8 @@ function handleLicenseRequest(e) {
     if (currentStatus !== "activa") {
       return output.setContent(JSON.stringify({
         success: false,
-        expired: false,
-        message: "Esta licencia se encuentra suspendida o inactiva por administración."
+        expired: currentStatus === "vencida",
+        message: "Esta licencia se encuentra " + (currentStatus || "inactiva") + ". Renuévala para continuar."
       }));
     }
 
@@ -309,10 +686,11 @@ function handleLicenseRequest(e) {
       sheet.getRange(licenseRowIndex + 1, 4).setValue(activeDevices.join(","));
     }
 
-    // Acción autenticada: Envío masivo de invitaciones RSVP por correo
     if (action === "send_rsvp_emails") {
-      var emailResult = handleSendRsvpEmails_(params);
-      return output.setContent(JSON.stringify(emailResult));
+      return output.setContent(JSON.stringify(handleSendRsvpEmails_(params, false)));
+    }
+    if (action === "send_rsvp_reminders") {
+      return output.setContent(JSON.stringify(handleSendRsvpEmails_(params, true)));
     }
 
     return output.setContent(JSON.stringify({
