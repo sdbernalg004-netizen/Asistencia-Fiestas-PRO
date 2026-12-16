@@ -19,7 +19,7 @@
 // ----------------------------------------------------------------------------
 
 // URL del Web App de Google Apps Script para validar licencias en la nube
-const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbze_E6zOwQyUUaj-gdc2WcOV0NeDBassrXUQFuA1ERAl8mIlolRi1mlybKZ9i67x1lt-w/exec";
+const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw7LhIVbvb1H9fc0YgeuWjZWGzb3rBikUa52pE8zu7K8JKA1BQgDSFj9c5kZ3XBiijFog/exec";
 
 // Configuración de la base de datos en tiempo real de Firebase (Realtime Database)
 const firebaseConfig = {
