@@ -65,6 +65,15 @@ function installAutomaticTriggers() {
     .create();
 }
 
+/**
+ * Ejecuta esta función UNA SOLA VEZ desde el editor de Apps Script ("autorizarCorreo" -> Ejecutar)
+ * para forzar la ventana de autorización de envío de correos (MailApp) y verificar tu cuota diaria.
+ */
+function autorizarCorreo() {
+  var quota = MailApp.getRemainingDailyQuota();
+  Logger.log("Permiso de correo activo. Cuota diaria disponible: " + quota);
+}
+
 function parseExpirationDate_(rawVal) {
   if (rawVal === null || rawVal === undefined || rawVal === "") return null;
   if (Object.prototype.toString.call(rawVal) === "[object Date]" && !isNaN(rawVal.getTime())) {
