@@ -41,6 +41,33 @@ function sanitizeFirebaseKey(val) {
     return String(val).replace(/[\.\#\$\[\]]/g, "_");
 }
 
+function escapeHtml(str) {
+    return String(str === null || str === undefined ? "" : str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function isSafeImageLogoUrl(url) {
+    if (!url || typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) return true;
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) return true;
+    return false;
+}
+
+function sanitizeExcelCell(val) {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "number" || typeof val === "boolean") return val;
+    const str = String(val);
+    if (str.length > 1 && /^[=+\-@\t\r]/.test(str)) {
+        return "'" + str;
+    }
+    return str;
+}
+
 // Inicializar Firebase si las credenciales son válidas
 const isFirebaseActive = typeof firebase !== 'undefined' && firebaseConfig.databaseURL && !firebaseConfig.databaseURL.includes("TU_PROYECTO");
 let dbRef = null;
@@ -531,9 +558,11 @@ function updateLicenseExpiryBanner(planType, expiresAtIso, serverDaysRemaining) 
         }
     }
     if (days !== null && days <= 5) {
+        const safePlan = escapeHtml(planType || "PRO");
+        const safeExp = escapeHtml(expiresAtIso);
         const msg = days <= 0
-            ? `Tu plan <strong>${planType || "PRO"}</strong> está en periodo de gracia (venció el ${expiresAtIso}). Renuévalo para no perder acceso.`
-            : `Tu plan <strong>${planType || "PRO"}</strong> vence en <strong>${days} ${days === 1 ? "día" : "días"}</strong> (${expiresAtIso}).`;
+            ? `Tu plan <strong>${safePlan}</strong> está en periodo de gracia (venció el ${safeExp}). Renuévala para no perder acceso.`
+            : `Tu plan <strong>${safePlan}</strong> vence en <strong>${days} ${days === 1 ? "día" : "días"}</strong> (${safeExp}).`;
         textEl.innerHTML = `<i class="ti ti-clock-exclamation" style="color: var(--warning);"></i> ${msg}`;
         banner.classList.remove("hidden");
     } else {
@@ -606,19 +635,9 @@ function handleActivationSubmit() {
         secureSaveKey("pro-device-id", deviceId);
     }
 
-    // Bypass para desarrollo / Pruebas iniciales locales del usuario
-    if (key === "TEST-123-KEY") {
-        secureSaveKey("pro-license-validated", "true");
-        secureSaveKey("pro-active-license-key", key);
-        licenseLockScreen.classList.add("hidden");
-        playSound('success');
-        alert("¡Aplicación activada con éxito (Clave de prueba local)! Conexión Cifrada.");
-        return;
-    }
-
     // Si no ha configurado la URL aún
     if (GOOGLE_SCRIPT_URL === "INSERTA_AQUI_TU_URL_DE_GOOGLE_APPS_SCRIPT") {
-        showActivationError("El servidor de licencias no está configurado. Configura GOOGLE_SCRIPT_URL en app.js o usa la clave 'TEST-123-KEY' para probar localmente.");
+        showActivationError("El servidor de licencias no está configurado.");
         return;
     }
 
@@ -925,13 +944,19 @@ function setupBrandingHandlers() {
             appTitleDisplay.textContent = title;
         }
 
-        // Handle logo conversion to Base64
+        // Handle logo conversion to Base64 (solo formatos rasterizados seguros; bloquea SVG con scripts)
         if (logoFile) {
+            if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(logoFile.type)) {
+                alert("Por seguridad, utiliza un logotipo en formato PNG, JPG o WebP.");
+                return;
+            }
             const reader = new FileReader();
             reader.onload = function(e) {
                 const base64Logo = e.target.result;
-                localStorage.setItem("pro-app-logo", base64Logo);
-                applyLogo(base64Logo);
+                if (isSafeImageLogoUrl(base64Logo)) {
+                    localStorage.setItem("pro-app-logo", base64Logo);
+                    applyLogo(base64Logo);
+                }
             };
             reader.readAsDataURL(logoFile);
         }
@@ -1032,6 +1057,7 @@ function applyAccentColor(color, paletteKey = null) {
 }
 
 function applyLogo(base64Logo) {
+    if (!isSafeImageLogoUrl(base64Logo)) return;
     customLogoImg.src = base64Logo;
     customLogoImg.classList.remove("hidden");
     defaultLogoIcon.classList.add("hidden");
@@ -1168,7 +1194,7 @@ function activateLoadedGuestSession(fileName = "Sesión Restaurada.xlsx") {
     dropZone.classList.add("hidden");
     fileInfo.classList.remove("hidden");
     fileStatusIndicator.classList.add("loaded");
-    fileStatusIndicator.innerHTML = `<span class="dot"></span> Archivo cargado: ${fileName}`;
+    fileStatusIndicator.innerHTML = `<span class="dot"></span> Archivo cargado: ${escapeHtml(fileName)}`;
     
     searchInput.removeAttribute("disabled");
     toggleCameraBtn.removeAttribute("disabled");
@@ -1430,42 +1456,52 @@ function renderGuestTable() {
 
     guestTableBody.innerHTML = filteredList.map(guest => {
         const hasAttended = guest.attendance && guest.attendance.toLowerCase().trim() !== "";
+        const safeAtt = escapeHtml(guest.attendance);
+        const encId = encodeURIComponent(String(guest.id));
+        const safeId = escapeHtml(guest.id);
+        const safeName = escapeHtml(guest.name);
+        const safeQty = escapeHtml(guest.quantity);
+        const safeTable = escapeHtml(guest.table);
+        const safeQr = escapeHtml(guest.qrValue || guest.id);
+        const safeDiet = escapeHtml(guest.restricciones);
+        const safeConf = escapeHtml(guest.pasesConfirmados || guest.quantity);
+
         const statusBadge = hasAttended 
-            ? `<span class="badge success"><i class="ti ti-check"></i> ${guest.attendance}</span>` 
+            ? `<span class="badge success"><i class="ti ti-check"></i> ${safeAtt}</span>` 
             : `<span class="badge pending">${currentLang === 'en' ? 'Pending' : 'Pendiente'}</span>`;
             
         const actionButton = hasAttended
-            ? `<button class="btn-action btn-secondary" onclick="toggleAttendance('${guest.id}', true)"><i class="ti ti-rotate-clockwise"></i> ${currentLang === 'en' ? 'Revert' : 'Revertir'}</button>`
-            : `<button class="btn-action btn-checkin" onclick="toggleAttendance('${guest.id}', false)"><i class="ti ti-circle-check"></i> ${currentLang === 'en' ? 'Check-in' : 'Registrar'}</button>`;
+            ? `<button class="btn-action btn-secondary" onclick="toggleAttendance(decodeURIComponent('${encId}'), true)"><i class="ti ti-rotate-clockwise"></i> ${currentLang === 'en' ? 'Revert' : 'Revertir'}</button>`
+            : `<button class="btn-action btn-checkin" onclick="toggleAttendance(decodeURIComponent('${encId}'), false)"><i class="ti ti-circle-check"></i> ${currentLang === 'en' ? 'Check-in' : 'Registrar'}</button>`;
 
         const vipBadgeHtml = guest.isVip ? `<span class="vip-badge-tag"><i class="ti ti-crown"></i> VIP</span> ` : "";
         const tableBadgeHtml = (guest.table && guest.table !== "-") 
-            ? `<span class="badge-vip-table"><i class="ti ti-armchair"></i> ${guest.table}</span>` 
+            ? `<span class="badge-vip-table"><i class="ti ti-armchair"></i> ${safeTable}</span>` 
             : `<span style="color:var(--text-secondary)">-</span>`;
 
         let rsvpMetaHtml = "";
         if (guest.rsvpStatus === "Confirmado") {
-            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;margin-right:6px;font-size:0.72rem;color:var(--success);font-weight:700;"><i class="ti ti-mail-check"></i> RSVP: ${guest.pasesConfirmados || guest.quantity} conf.</span>`;
+            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;margin-right:6px;font-size:0.72rem;color:var(--success);font-weight:700;"><i class="ti ti-mail-check"></i> RSVP: ${safeConf} conf.</span>`;
         } else if (guest.rsvpStatus === "Declinado") {
             rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;margin-right:6px;font-size:0.72rem;color:var(--danger);font-weight:700;"><i class="ti ti-mail-x"></i> Declinó</span>`;
         }
         if (guest.restricciones && guest.restricciones !== "Sin restricciones") {
-            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;font-size:0.72rem;color:var(--accent);font-weight:600;"><i class="ti ti-tools-kitchen-2"></i> ${guest.restricciones}</span>`;
+            rsvpMetaHtml += `<span style="display:inline-block;margin-top:3px;font-size:0.72rem;color:var(--accent);font-weight:600;"><i class="ti ti-tools-kitchen-2"></i> ${safeDiet}</span>`;
         }
 
         return `
             <tr>
-                <td><strong>${guest.id}</strong></td>
-                <td>${vipBadgeHtml}<strong>${guest.name}</strong>${rsvpMetaHtml ? `<div>${rsvpMetaHtml}</div>` : ""}</td>
-                <td>${guest.quantity}</td>
+                <td><strong>${safeId}</strong></td>
+                <td>${vipBadgeHtml}<strong>${safeName}</strong>${rsvpMetaHtml ? `<div>${rsvpMetaHtml}</div>` : ""}</td>
+                <td>${safeQty}</td>
                 <td>${tableBadgeHtml}</td>
-                <td><code>${guest.qrValue || guest.id}</code></td>
+                <td><code>${safeQr}</code></td>
                 <td>${statusBadge}</td>
                 <td>
                     <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                         ${actionButton}
-                        <button class="btn-whatsapp" title="Enviar pase por WhatsApp" onclick="sharePassWhatsApp('${guest.id}')"><i class="ti ti-brand-whatsapp"></i></button>
-                        <button class="btn-qr-view" title="Ver / Descargar Código QR" onclick="openIndividualQrModal('${guest.id}')"><i class="ti ti-qrcode"></i></button>
+                        <button class="btn-whatsapp" title="Enviar pase por WhatsApp" onclick="sharePassWhatsApp(decodeURIComponent('${encId}'))"><i class="ti ti-brand-whatsapp"></i></button>
+                        <button class="btn-qr-view" title="Ver / Descargar Código QR" onclick="openIndividualQrModal(decodeURIComponent('${encId}'))"><i class="ti ti-qrcode"></i></button>
                     </div>
                 </td>
             </tr>
@@ -1543,8 +1579,9 @@ function displayDeclinedGuestWarning(guest) {
         partialCheckinBox.classList.remove("hidden");
         let btns = "";
         const maxQ = Math.max(1, parseInt(guest.quantity, 10) || 1);
+        const encId = encodeURIComponent(String(guest.id));
         for (let i = 1; i <= maxQ; i++) {
-            btns += `<button class="partial-btn" onclick="forceCheckInDeclined('${guest.id}', ${i})">Autorizar ${i} pase${i > 1 ? "s" : ""}</button>`;
+            btns += `<button class="partial-btn" onclick="forceCheckInDeclined(decodeURIComponent('${encId}'), ${i})">Autorizar ${i} pase${i > 1 ? "s" : ""}</button>`;
         }
         partialButtonsGroup.innerHTML = btns;
     }
@@ -1641,7 +1678,7 @@ function setupCameraOptions() {
         if (devices && devices.length) {
             cameraList = devices;
             cameraSelect.innerHTML = devices.map((device, idx) => 
-                `<option value="${device.id}">${device.label || `Cámara ${idx + 1}`}</option>`
+                `<option value="${escapeHtml(device.id)}">${escapeHtml(device.label || `Cámara ${idx + 1}`)}</option>`
             ).join('');
             
             toggleCameraBtn.addEventListener("click", toggleScanner);
@@ -1817,8 +1854,9 @@ function displayResult(type, title, name, id = "-", qty = "-", time = "-", table
         if (guestObj && effMax > 1 && (!guestObj.attendance || guestObj.attendance.includes("Parcial"))) {
             partialCheckinBox.classList.remove("hidden");
             let btnsHtml = "";
+            const encId = encodeURIComponent(String(guestObj.id));
             for (let i = 1; i < effMax; i++) {
-                btnsHtml += `<button class="partial-btn" onclick="processCheckInById('${guestObj.id}', ${i})">${i} pase${i > 1 ? 's' : ''}</button>`;
+                btnsHtml += `<button class="partial-btn" onclick="processCheckInById(decodeURIComponent('${encId}'), ${i})">${i} pase${i > 1 ? 's' : ''}</button>`;
             }
             partialButtonsGroup.innerHTML = btnsHtml;
         } else {
@@ -1863,20 +1901,21 @@ function exportUpdatedExcel() {
         const attendanceKey = Object.keys(row).find(k => k.toLowerCase() === "asistencia") || "Asistencia";
         const doorKey = Object.keys(row).find(k => k.toLowerCase() === "puerta") || "Puerta";
 
-        row[idKey] = guest.id;
-        row[nameKey] = guest.name;
+        row[idKey] = sanitizeExcelCell(guest.id);
+        row[nameKey] = sanitizeExcelCell(guest.name);
         row[qtyKey] = guest.quantity;
-        if (guest.table && guest.table !== "-") row[tableKey] = guest.table;
-        row[qrKey] = guest.qrValue || guest.id;
-        row[emailKey] = guest.email || "";
-        row[rsvpKey] = guest.rsvpStatus || "Pendiente";
+        if (guest.table && guest.table !== "-") row[tableKey] = sanitizeExcelCell(guest.table);
+        row[qrKey] = sanitizeExcelCell(guest.qrValue || guest.id);
+        row[emailKey] = sanitizeExcelCell(guest.email || "");
+        row[rsvpKey] = sanitizeExcelCell(guest.rsvpStatus || "Pendiente");
         row[confKey] = guest.pasesConfirmados || "";
-        row[dietKey] = guest.restricciones || "";
-        row[sentKey] = guest.envioEstado || "Pendiente";
-        row[attendanceKey] = guest.attendance;
-        row[doorKey] = guest.door || "";
-        row["GuestToken"] = guest.guestToken || "";
+        row[dietKey] = sanitizeExcelCell(guest.restricciones || "");
+        row[sentKey] = sanitizeExcelCell(guest.envioEstado || "Pendiente");
+        row[attendanceKey] = sanitizeExcelCell(guest.attendance);
+        row[doorKey] = sanitizeExcelCell(guest.door || "");
+        row["GuestToken"] = sanitizeExcelCell(guest.guestToken || "");
         row["EnlaceRSVP"] = activeEventToken && guest.guestToken ? buildGuestRsvpUrl(activeEventToken, guest.guestToken) : "";
+        Object.keys(row).forEach(k => { row[k] = sanitizeExcelCell(row[k]); });
         return row;
     });
 
@@ -2042,7 +2081,7 @@ function handleMergeFilesSelection(filesList) {
                 const sizeKB = Math.round(file.size / 1024);
                 mergedFilesList.innerHTML += `
                     <li>
-                        <span><i class="ti ti-file-check text-success"></i> <strong>${file.name}</strong> (${rows.length} filas)</span>
+                        <span><i class="ti ti-file-check text-success"></i> <strong>${escapeHtml(file.name)}</strong> (${rows.length} filas)</span>
                         <span class="logo-file-name">${sizeKB} KB</span>
                     </li>
                 `;
@@ -2679,7 +2718,7 @@ function openExecutiveReport() {
         const pct = item.total > 0 ? Math.round((item.attended / item.total) * 100) : 0;
         return `
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.08);">
-                <span><strong>${t}</strong></span>
+                <span><strong>${escapeHtml(t)}</strong></span>
                 <span>${item.attended} / ${item.total} pases (${pct}%)</span>
             </div>
         `;
@@ -2705,14 +2744,14 @@ function openExecutiveReport() {
                 });
                 dietRows.push(`
                     <div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08);">
-                        <span><strong>${g.name}</strong> <small style="color:var(--text-secondary);">(${g.table || "Sin Mesa"})</small></span>
-                        <span style="color:var(--accent);font-weight:600;text-align:right;">${rawDiet}</span>
+                        <span><strong>${escapeHtml(g.name)}</strong> <small style="color:var(--text-secondary);">(${escapeHtml(g.table || "Sin Mesa")})</small></span>
+                        <span style="color:var(--accent);font-weight:600;text-align:right;">${escapeHtml(rawDiet)}</span>
                     </div>
                 `);
             }
         });
 
-        const tagsSummary = Object.entries(dietCounts).map(([k, v]) => `<strong>${k}:</strong> ${v}`).join(" • ");
+        const tagsSummary = Object.entries(dietCounts).map(([k, v]) => `<strong>${escapeHtml(k)}:</strong> ${v}`).join(" • ");
         repCateringSummary.innerHTML =
             `RSVP Confirmados: <strong style="color:var(--success);">${confGuests.length}</strong> (${confPlates} platillos) • Declinados: <strong style="color:var(--danger);">${declGuests.length}</strong>` +
             (tagsSummary ? `<br>Totales de dieta: ${tagsSummary}` : "");
@@ -2731,6 +2770,14 @@ function openExecutiveReport() {
 function generateSecureToken(length = 10) {
     const chars = "abcdefghjkmnpqrstuvwxyz23456789";
     let res = "";
+    if (typeof window !== "undefined" && window.crypto && window.crypto.getRandomValues) {
+        const arr = new Uint32Array(length);
+        window.crypto.getRandomValues(arr);
+        for (let i = 0; i < length; i++) {
+            res += chars.charAt(arr[i] % chars.length);
+        }
+        return res;
+    }
     for (let i = 0; i < length; i++) {
         res += chars.charAt(Math.floor(Math.random() * chars.length));
     }
@@ -2803,8 +2850,8 @@ function refreshRsvpUiState() {
     if (elDiet) elDiet.textContent = String(dietCnt);
 
     const deadlineInput = document.getElementById("rsvp-deadline-input");
-    const deadlineTag = (deadlineInput && deadlineInput.value) ? ` • Cierre RSVP: <strong>${deadlineInput.value}</strong>` : "";
-    publishMsg.innerHTML = `<i class="ti ti-circle-check text-success"></i> <strong>Portal RSVP Activo</strong> (ID: <code>${activeEventToken}</code>)${deadlineTag} — Merge seguro y escucha en tiempo real activos.`;
+    const deadlineTag = (deadlineInput && deadlineInput.value) ? ` • Cierre RSVP: <strong>${escapeHtml(deadlineInput.value)}</strong>` : "";
+    publishMsg.innerHTML = `<i class="ti ti-circle-check text-success"></i> <strong>Portal RSVP Activo</strong> (ID: <code>${escapeHtml(activeEventToken)}</code>)${deadlineTag} — Merge seguro y escucha en tiempo real activos.`;
     if (statsBox) statsBox.classList.remove("hidden");
     if (sendEmailBtn) sendEmailBtn.removeAttribute("disabled");
     if (sendRemindersBtn) sendRemindersBtn.removeAttribute("disabled");
@@ -3079,13 +3126,14 @@ function openWaQueueModal() {
         const waHref = phoneClean
             ? `https://wa.me/${phoneClean.length === 10 ? "52" + phoneClean : phoneClean}?text=${encodeURIComponent(msg)}`
             : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        const encId = encodeURIComponent(String(g.id));
         return `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
                 <div>
-                    <strong style="display:block;font-size:0.9rem;">${g.name}</strong>
-                    <span style="font-size:0.76rem;color:var(--text-secondary);">${g.quantity} pases • ${g.phone || "Sin teléfono"} • ${isSent ? '<span style="color:var(--success);font-weight:700;">Enviado</span>' : 'Pendiente'}</span>
+                    <strong style="display:block;font-size:0.9rem;">${escapeHtml(g.name)}</strong>
+                    <span style="font-size:0.76rem;color:var(--text-secondary);">${escapeHtml(g.quantity)} pases • ${escapeHtml(g.phone || "Sin teléfono")} • ${isSent ? '<span style="color:var(--success);font-weight:700;">Enviado</span>' : 'Pendiente'}</span>
                 </div>
-                <a href="${waHref}" target="_blank" onclick="markGuestInvitationSent('${g.id}')" class="btn-whatsapp" style="text-decoration:none;padding:7px 12px;font-size:0.8rem;">
+                <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" onclick="markGuestInvitationSent(decodeURIComponent('${encId}'))" class="btn-whatsapp" style="text-decoration:none;padding:7px 12px;font-size:0.8rem;">
                     <i class="ti ti-brand-whatsapp"></i> ${isSent ? "Reenviar" : "Enviar"}
                 </a>
             </div>
@@ -3135,7 +3183,7 @@ function renderSavedEventsDropdown() {
     sel.innerHTML = list.map(ev => {
         const selected = ev.id === activeSavedEventId ? "selected" : "";
         const label = `${ev.title || ev.fileName} (${(ev.guestData || []).length})`;
-        return `<option value="${ev.id}" ${selected}>${label}</option>`;
+        return `<option value="${escapeHtml(ev.id)}" ${selected}>${escapeHtml(label)}</option>`;
     }).join("");
 }
 

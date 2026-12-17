@@ -98,7 +98,26 @@ function escapeHtml_(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+var ALLOWED_RSVP_URL_PREFIX = "https://sdbernalg004-netizen.github.io/Asistencia-Fiestas-PRO/rsvp.html?";
+var FIREBASE_RTDB_BASE_URL = "https://acceso-qr-pro-default-rtdb.firebaseio.com";
+
+function sanitizeEmailHeader_(str) {
+  return String(str || "").replace(/[\r\n]+/g, " ").trim().substring(0, 140);
+}
+
+function isValidEmailAddress_(email) {
+  var s = String(email || "").trim();
+  return s.length <= 160 && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(s);
+}
+
+function isAllowedRsvpUrl_(url) {
+  var s = String(url || "").trim();
+  return s.indexOf(ALLOWED_RSVP_URL_PREFIX) === 0 &&
+    /^https:\/\/sdbernalg004-netizen\.github\.io\/Asistencia-Fiestas-PRO\/rsvp\.html\?e=[A-Za-z0-9_-]{8,36}&g=[A-Za-z0-9_-]{8,36}$/.test(s);
 }
 
 function generateLicenseKeyCode_() {
@@ -441,25 +460,31 @@ function handleSendRsvpEmails_(params, isReminder) {
   for (var i = 0; i < maxBatch; i++) {
     var g = recipients[i];
     var email = String(g.email || "").trim();
-    if (!email || email.indexOf("@") === -1) {
+    var rsvpUrlCandidate = String(g.rsvpUrl || "").trim();
+    if (!isValidEmailAddress_(email)) {
       failed.push({ id: g.id, reason: "Correo inválido" });
       continue;
     }
+    if (!isAllowedRsvpUrl_(rsvpUrlCandidate)) {
+      failed.push({ id: g.id, reason: "Enlace RSVP fuera del dominio oficial permitido" });
+      continue;
+    }
     try {
+      var safeTitleHdr = sanitizeEmailHeader_(eventMeta.title || "Evento");
       var prefix = isReminder ? "Recordatorio de Confirmación — " : "Confirmación de Asistencia y Pase VIP — ";
-      var subject = prefix + (eventMeta.title || "Evento");
+      var subject = prefix + safeTitleHdr;
       var htmlBody = buildRsvpEmailHtml_(g, eventMeta, isReminder);
       var plainBody =
         "Hola " + (g.name || "Invitado") + ",\n\n" +
-        "Confirma tu asistencia, cantidad de pases y restricciones alimenticias para " + (eventMeta.title || "el evento") + " aquí:\n" +
-        (g.rsvpUrl || "") + "\n\nAl confirmar recibirás tu Pase VIP con código QR de inmediato.";
+        "Confirma tu asistencia, cantidad de pases y restricciones alimenticias para " + safeTitleHdr + " aquí:\n" +
+        rsvpUrlCandidate + "\n\nAl confirmar recibirás tu Pase VIP con código QR de inmediato.";
 
       MailApp.sendEmail({
         to: email,
         subject: subject,
         body: plainBody,
         htmlBody: htmlBody,
-        name: eventMeta.title || "AccesoQR PRO"
+        name: safeTitleHdr || "AccesoQR PRO"
       });
       sentIds.push(String(g.id));
     } catch (mailErr) {
@@ -479,21 +504,61 @@ function handleSendRsvpEmails_(params, isReminder) {
 
 function handleSendGuestVipConfirmation_(params) {
   var email = String(params.email || "").trim();
-  if (!email || email.indexOf("@") === -1) {
-    return { success: false, message: "Correo no proporcionado." };
+  var eventToken = String(params.eventToken || "").trim();
+  var guestToken = String(params.guestToken || "").trim();
+
+  if (!isValidEmailAddress_(email)) {
+    return { success: false, message: "Correo no válido." };
+  }
+  if (!/^evt_[A-Za-z0-9_-]{8,32}$/.test(eventToken) || !/^[A-Za-z0-9_-]{8,32}$/.test(guestToken)) {
+    return { success: false, message: "Tokens de invitación inválidos." };
   }
   if (MailApp.getRemainingDailyQuota() <= 0) {
     return { success: false, message: "Cuota diaria agotada." };
   }
-  var meta = params.eventMeta || {};
-  var accent = /^#[0-9A-Fa-f]{6}$/.test(String(meta.accent || "")) ? meta.accent : "#DE6443";
-  var title = escapeHtml_(meta.title || "Evento Especial");
-  var guestName = escapeHtml_(params.guestName || "Invitado");
-  var qty = parseInt(params.pasesConfirmados, 10) || 1;
-  var table = escapeHtml_(params.table || "General");
-  var qrCode = escapeHtml_(params.qrCode || "");
-  var diet = escapeHtml_(params.restricciones || "Sin restricciones");
-  var passUrl = escapeHtml_(params.passUrl || "");
+
+  // Protección anti-abuso / anti-spam por invitado y global por hora
+  var cache = CacheService.getScriptCache();
+  var guestMailKey = "vip_mail_" + eventToken + "_" + guestToken;
+  var guestSentCount = parseInt(cache.get(guestMailKey) || "0", 10);
+  if (guestSentCount >= 2) {
+    return { success: false, message: "Ya se enviaron las copias de respaldo permitidas para esta invitación." };
+  }
+  var globalMailKey = "vip_mail_global_hr";
+  var globalSentCount = parseInt(cache.get(globalMailKey) || "0", 10);
+  if (globalSentCount >= 40) {
+    return { success: false, message: "Límite horario preventivo alcanzado. Descarga tu pase directo en pantalla." };
+  }
+
+  // Verificar contra Firebase Realtime Database que la invitación existe y está Confirmada
+  var metaResp = UrlFetchApp.fetch(FIREBASE_RTDB_BASE_URL + "/rsvp_publico/" + encodeURIComponent(eventToken) + "/meta.json", { muteHttpExceptions: true });
+  var guestResp = UrlFetchApp.fetch(FIREBASE_RTDB_BASE_URL + "/rsvp_publico/" + encodeURIComponent(eventToken) + "/invitados/" + encodeURIComponent(guestToken) + ".json", { muteHttpExceptions: true });
+  if (metaResp.getResponseCode() !== 200 || guestResp.getResponseCode() !== 200) {
+    return { success: false, message: "No se pudo verificar la invitación." };
+  }
+  var fbMeta = JSON.parse(metaResp.getContentText() || "null");
+  var fbGuest = JSON.parse(guestResp.getContentText() || "null");
+  if (!fbMeta || !fbGuest || fbGuest.rsvpStatus !== "Confirmado") {
+    return { success: false, message: "La invitación no figura como confirmada." };
+  }
+
+  // El correo debe coincidir con el registrado en el nodo del invitado en Firebase
+  var fbEmail = String(fbGuest.email || "").trim().toLowerCase();
+  if (!fbEmail || fbEmail !== email.toLowerCase()) {
+    return { success: false, message: "El destinatario no coincide con el correo confirmado en la invitación." };
+  }
+
+  var accent = /^#[0-9A-Fa-f]{6}$/.test(String(fbMeta.accentColor || "")) ? fbMeta.accentColor : "#DE6443";
+  var rawTitle = sanitizeEmailHeader_(fbMeta.title || "Evento Especial");
+  var title = escapeHtml_(rawTitle);
+  var guestName = escapeHtml_(fbGuest.name || "Invitado");
+  var qty = parseInt(fbGuest.pasesConfirmados, 10) || 1;
+  var table = escapeHtml_(fbGuest.table || "General");
+  var qrCode = escapeHtml_(fbGuest.qrValue || fbGuest.id || "");
+  var diet = escapeHtml_(fbGuest.restriccionResumen || "Sin restricciones");
+  // Enlace construido estrictamente en el servidor (imposible inyectar dominios de phishing)
+  var canonicalPassUrl = ALLOWED_RSVP_URL_PREFIX + "e=" + encodeURIComponent(eventToken) + "&g=" + encodeURIComponent(guestToken);
+  var passUrl = escapeHtml_(canonicalPassUrl);
 
   var html =
     '<!DOCTYPE html><html><body style="margin:0;padding:0;background:#1A1412;font-family:Arial,sans-serif;color:#F5EDE6;">' +
@@ -515,11 +580,14 @@ function handleSendGuestVipConfirmation_(params) {
 
   MailApp.sendEmail({
     to: email,
-    subject: "Tu Pase VIP Confirmado — " + (meta.title || "Evento"),
-    body: "Hola " + (params.guestName || "") + ", tu asistencia (" + qty + " lugares, Mesa " + (params.table || "General") + ") quedó confirmada. Abre tu Pase VIP QR en cualquier momento aquí: " + (params.passUrl || ""),
+    subject: "Tu Pase VIP Confirmado — " + rawTitle,
+    body: "Hola " + (fbGuest.name || "") + ", tu asistencia (" + qty + " lugares, Mesa " + (fbGuest.table || "General") + ") quedó confirmada. Abre tu Pase VIP QR en cualquier momento aquí: " + canonicalPassUrl,
     htmlBody: html,
-    name: meta.title || "AccesoQR PRO"
+    name: rawTitle || "AccesoQR PRO"
   });
+
+  cache.put(guestMailKey, String(guestSentCount + 1), 21600);
+  cache.put(globalMailKey, String(globalSentCount + 1), 3600);
 
   return { success: true };
 }
@@ -583,130 +651,138 @@ function handleLicenseRequest(e) {
 
     var lock = LockService.getScriptLock();
     lock.waitLock(10000);
-    var cache = CacheService.getScriptCache();
-    var attemptsKey = "sec_att_" + deviceId.replace(/[^a-zA-Z0-9_-]/g, "");
-    var failedAttempts = parseInt(cache.get(attemptsKey) || "0", 10);
+    try {
+      var cache = CacheService.getScriptCache();
+      var attemptsKey = "sec_att_" + deviceId.replace(/[^a-zA-Z0-9_-]/g, "").substring(0, 64);
+      var globalFailKey = "sec_global_fail_10m";
+      var failedAttempts = parseInt(cache.get(attemptsKey) || "0", 10);
+      var globalFailed = parseInt(cache.get(globalFailKey) || "0", 10);
 
-    if (failedAttempts >= 5) {
-      return output.setContent(JSON.stringify({
-        success: false,
-        message: "Protección Anti-Fuerza Bruta Activa: Demasiados intentos fallidos desde este dispositivo. Espera 10 minutos."
-      }));
-    }
-
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-    var data = sheet.getDataRange().getValues();
-    var licenseRowIndex = -1;
-
-    for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]).trim() === licenseKey) {
-        licenseRowIndex = i;
-        break;
-      }
-    }
-
-    if (licenseRowIndex === -1) {
-      failedAttempts++;
-      cache.put(attemptsKey, String(failedAttempts), 600);
-      return output.setContent(JSON.stringify({
-        success: false,
-        message: "La clave de licencia ingresada no es válida. Intentos restantes: " + (5 - failedAttempts) + "."
-      }));
-    }
-
-    cache.remove(attemptsKey);
-
-    var row = data[licenseRowIndex];
-    var clientName = String(row[1] || "").trim();
-    var currentStatus = String(row[2] || "").trim().toLowerCase();
-    var devicesString = String(row[3] || "").trim();
-    var deviceLimit = parseInt(row[4], 10);
-    if (isNaN(deviceLimit) || deviceLimit <= 0) deviceLimit = 1;
-
-    var guestLimit = parseInt(row[5], 10);
-    if (isNaN(guestLimit) || guestLimit <= 0) guestLimit = 9999;
-
-    var allowQrGenRaw = String(row[6] !== undefined && row[6] !== "" ? row[6] : "SI").trim().toUpperCase();
-    var allowQrGen = (allowQrGenRaw !== "NO" && allowQrGenRaw !== "FALSE");
-
-    var planType = String(row[7] || "Licencia PRO").trim();
-    var expDate = parseExpirationDate_(row[8]);
-    var expiresAtIso = formatIsoDate_(expDate);
-    var daysRemaining = null;
-    var isExpired = false;
-
-    if (expDate) {
-      var nowMs = Date.now();
-      var graceMs = 24 * 60 * 60 * 1000;
-      var diffDays = Math.ceil((expDate.getTime() - nowMs) / (24 * 60 * 60 * 1000));
-      daysRemaining = diffDays;
-      if (nowMs > expDate.getTime() + graceMs) {
-        isExpired = true;
-      }
-    }
-
-    if (currentStatus !== "activa") {
-      return output.setContent(JSON.stringify({
-        success: false,
-        expired: currentStatus === "vencida",
-        message: "Esta licencia se encuentra " + (currentStatus || "inactiva") + ". Renuévala para continuar."
-      }));
-    }
-
-    if (isExpired) {
-      return output.setContent(JSON.stringify({
-        success: false,
-        expired: true,
-        planType: planType,
-        expiresAt: expiresAtIso,
-        daysRemaining: 0,
-        message: "Tu licencia (" + planType + ") venció el " + expiresAtIso + ". Renuévala para continuar creando y gestionando eventos."
-      }));
-    }
-
-    var activeDevices = [];
-    if (devicesString !== "") {
-      activeDevices = devicesString.split(",").map(function(item) {
-        return item.trim();
-      }).filter(function(item) {
-        return item !== "";
-      });
-    }
-
-    var isRegisteredDevice = activeDevices.indexOf(deviceId) !== -1;
-
-    if (!isRegisteredDevice) {
-      if (activeDevices.length >= deviceLimit) {
+      if (failedAttempts >= 5 || globalFailed >= 25) {
         return output.setContent(JSON.stringify({
           success: false,
-          message: "Límite de dispositivos alcanzado (" + activeDevices.length + "/" + deviceLimit + "). Contacta a soporte para ampliar tu plan."
+          message: "Protección Anti-Fuerza Bruta Activa: Demasiados intentos fallidos. Espera 10 minutos."
         }));
       }
-      activeDevices.push(deviceId);
-      sheet.getRange(licenseRowIndex + 1, 4).setValue(activeDevices.join(","));
-    }
 
-    if (action === "send_rsvp_emails") {
-      return output.setContent(JSON.stringify(handleSendRsvpEmails_(params, false)));
-    }
-    if (action === "send_rsvp_reminders") {
-      return output.setContent(JSON.stringify(handleSendRsvpEmails_(params, true)));
-    }
+      var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+      var data = sheet.getDataRange().getValues();
+      var licenseRowIndex = -1;
 
-    return output.setContent(JSON.stringify({
-      success: true,
-      expired: false,
-      message: isRegisteredDevice
-        ? "Conexión Cifrada Exitosa (Dispositivo autenticado)."
-        : "Licencia activada con éxito (" + activeDevices.length + "/" + deviceLimit + " dispositivos registrados).",
-      client: clientName,
-      guestLimit: guestLimit,
-      allowQrGen: allowQrGen,
-      planType: planType,
-      expiresAt: expiresAtIso,
-      daysRemaining: daysRemaining,
-      secured: true
-    }));
+      for (var i = 1; i < data.length; i++) {
+        if (String(data[i][0]).trim() === licenseKey) {
+          licenseRowIndex = i;
+          break;
+        }
+      }
+
+      if (licenseRowIndex === -1) {
+        failedAttempts++;
+        globalFailed++;
+        cache.put(attemptsKey, String(failedAttempts), 600);
+        cache.put(globalFailKey, String(globalFailed), 600);
+        return output.setContent(JSON.stringify({
+          success: false,
+          message: "La clave de licencia ingresada no es válida. Intentos restantes: " + Math.max(0, 5 - failedAttempts) + "."
+        }));
+      }
+
+      cache.remove(attemptsKey);
+
+      var row = data[licenseRowIndex];
+      var clientName = String(row[1] || "").trim();
+      var currentStatus = String(row[2] || "").trim().toLowerCase();
+      var devicesString = String(row[3] || "").trim();
+      var deviceLimit = parseInt(row[4], 10);
+      if (isNaN(deviceLimit) || deviceLimit <= 0) deviceLimit = 1;
+
+      var guestLimit = parseInt(row[5], 10);
+      if (isNaN(guestLimit) || guestLimit <= 0) guestLimit = 9999;
+
+      var allowQrGenRaw = String(row[6] !== undefined && row[6] !== "" ? row[6] : "SI").trim().toUpperCase();
+      var allowQrGen = (allowQrGenRaw !== "NO" && allowQrGenRaw !== "FALSE");
+
+      var planType = String(row[7] || "Licencia PRO").trim();
+      var expDate = parseExpirationDate_(row[8]);
+      var expiresAtIso = formatIsoDate_(expDate);
+      var daysRemaining = null;
+      var isExpired = false;
+
+      if (expDate) {
+        var nowMs = Date.now();
+        var graceMs = 24 * 60 * 60 * 1000;
+        var diffDays = Math.ceil((expDate.getTime() - nowMs) / (24 * 60 * 60 * 1000));
+        daysRemaining = diffDays;
+        if (nowMs > expDate.getTime() + graceMs) {
+          isExpired = true;
+        }
+      }
+
+      if (currentStatus !== "activa") {
+        return output.setContent(JSON.stringify({
+          success: false,
+          expired: currentStatus === "vencida",
+          message: "Esta licencia se encuentra " + (currentStatus || "inactiva") + ". Renuévala para continuar."
+        }));
+      }
+
+      if (isExpired) {
+        return output.setContent(JSON.stringify({
+          success: false,
+          expired: true,
+          planType: planType,
+          expiresAt: expiresAtIso,
+          daysRemaining: 0,
+          message: "Tu licencia (" + planType + ") venció el " + expiresAtIso + ". Renuévala para continuar creando y gestionando eventos."
+        }));
+      }
+
+      var activeDevices = [];
+      if (devicesString !== "") {
+        activeDevices = devicesString.split(",").map(function(item) {
+          return item.trim();
+        }).filter(function(item) {
+          return item !== "";
+        });
+      }
+
+      var isRegisteredDevice = activeDevices.indexOf(deviceId) !== -1;
+
+      if (!isRegisteredDevice) {
+        if (activeDevices.length >= deviceLimit) {
+          return output.setContent(JSON.stringify({
+            success: false,
+            message: "Límite de dispositivos alcanzado (" + activeDevices.length + "/" + deviceLimit + "). Contacta a soporte para ampliar tu plan."
+          }));
+        }
+        activeDevices.push(deviceId.substring(0, 64));
+        sheet.getRange(licenseRowIndex + 1, 4).setValue(activeDevices.join(","));
+      }
+
+      if (action === "send_rsvp_emails") {
+        return output.setContent(JSON.stringify(handleSendRsvpEmails_(params, false)));
+      }
+      if (action === "send_rsvp_reminders") {
+        return output.setContent(JSON.stringify(handleSendRsvpEmails_(params, true)));
+      }
+
+      return output.setContent(JSON.stringify({
+        success: true,
+        expired: false,
+        message: isRegisteredDevice
+          ? "Conexión Cifrada Exitosa (Dispositivo autenticado)."
+          : "Licencia activada con éxito (" + activeDevices.length + "/" + deviceLimit + " dispositivos registrados).",
+        client: clientName,
+        guestLimit: guestLimit,
+        allowQrGen: allowQrGen,
+        planType: planType,
+        expiresAt: expiresAtIso,
+        daysRemaining: daysRemaining,
+        secured: true
+      }));
+    } finally {
+      lock.releaseLock();
+    }
 
   } catch (error) {
     return output.setContent(JSON.stringify({

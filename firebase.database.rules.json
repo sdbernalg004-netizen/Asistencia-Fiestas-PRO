@@ -6,8 +6,19 @@
       ".read": false,
       ".write": false,
       "$licenseKey": {
-        ".read": "$licenseKey.length >= 6 && $licenseKey !== 'TEST-123-KEY'",
-        ".write": "$licenseKey.length >= 6 && $licenseKey !== 'TEST-123-KEY'"
+        ".read": "$licenseKey.length >= 6 && $licenseKey.length <= 36 && $licenseKey !== 'TEST-123-KEY' && $licenseKey.matches(/^[A-Za-z0-9_-]+$/)",
+        ".write": false,
+        "eventos": {
+          "$eventName": {
+            "asistencias": {
+              ".read": "$licenseKey.length >= 6 && $licenseKey.length <= 36 && $licenseKey !== 'TEST-123-KEY'",
+              "$guestId": {
+                ".write": "$licenseKey.length >= 6 && $licenseKey.length <= 36 && $licenseKey !== 'TEST-123-KEY' && $licenseKey.matches(/^[A-Za-z0-9_-]+$/)",
+                ".validate": "newData.hasChildren(['attended', 'door']) && newData.child('attended').isBoolean() && newData.child('door').isString() && newData.child('door').val().length <= 80 && (!newData.hasChild('attendanceStr') || (newData.child('attendanceStr').isString() && newData.child('attendanceStr').val().length <= 120)) && (!newData.hasChild('attendTime') || (newData.child('attendTime').isString() && newData.child('attendTime').val().length <= 40))"
+              }
+            }
+          }
+        }
       }
     },
     "rsvp_secrets": {
@@ -15,7 +26,7 @@
       ".write": false,
       "$eventToken": {
         ".read": false,
-        ".write": "!data.exists() && newData.isString() && newData.val().length >= 16"
+        ".write": "!data.exists() && newData.isString() && newData.val().length >= 16 && newData.val().length <= 64"
       }
     },
     "rsvp_org_sessions": {
@@ -32,15 +43,16 @@
       "$eventToken": {
         "meta": {
           ".read": true,
-          ".write": "newData.hasChildren(['title', 'updatedAt']) && (!data.exists() || !root.child('rsvp_secrets').child($eventToken).exists() || root.child('rsvp_org_sessions').child($eventToken).child('expiresAt').val() > now)"
+          ".write": "newData.hasChildren(['title', 'updatedAt']) && (!data.exists() || !root.child('rsvp_secrets').child($eventToken).exists() || root.child('rsvp_org_sessions').child($eventToken).child('expiresAt').val() > now)",
+          ".validate": "newData.child('title').isString() && newData.child('title').val().length <= 160 && newData.child('updatedAt').isNumber()"
         },
         "invitados": {
           ".read": false,
           ".write": false,
           "$guestToken": {
-            ".read": "$guestToken.length >= 8",
-            ".write": "$guestToken.length >= 8 && (!data.exists() || (newData.child('quantity').val() === data.child('quantity').val() && newData.child('isVip').val() === data.child('isVip').val()) || root.child('rsvp_org_sessions').child($eventToken).child('expiresAt').val() > now)",
-            ".validate": "!newData.hasChild('pasesConfirmados') || (newData.child('pasesConfirmados').isNumber() && newData.child('pasesConfirmados').val() >= 0 && newData.child('pasesConfirmados').val() <= newData.child('quantity').val())"
+            ".read": "$guestToken.length >= 8 && $guestToken.length <= 36",
+            ".write": "$guestToken.length >= 8 && $guestToken.length <= 36 && (!data.exists() || root.child('rsvp_org_sessions').child($eventToken).child('expiresAt').val() > now || (newData.child('quantity').val() === data.child('quantity').val() && newData.child('isVip').val() === data.child('isVip').val() && newData.child('table').val() === data.child('table').val() && newData.child('name').val() === data.child('name').val() && newData.child('id').val() === data.child('id').val() && newData.child('qrValue').val() === data.child('qrValue').val()))",
+            ".validate": "(!newData.hasChild('rsvpStatus') || (newData.child('rsvpStatus').isString() && (newData.child('rsvpStatus').val() === 'Pendiente' || newData.child('rsvpStatus').val() === 'Confirmado' || newData.child('rsvpStatus').val() === 'Declinado'))) && (!newData.hasChild('pasesConfirmados') || (newData.child('pasesConfirmados').isNumber() && newData.child('pasesConfirmados').val() >= 0 && newData.child('pasesConfirmados').val() <= newData.child('quantity').val())) && (!newData.hasChild('notasDieta') || (newData.child('notasDieta').isString() && newData.child('notasDieta').val().length <= 350)) && (!newData.hasChild('restriccionResumen') || (newData.child('restriccionResumen').isString() && newData.child('restriccionResumen').val().length <= 450)) && (!newData.hasChild('email') || (newData.child('email').isString() && newData.child('email').val().length <= 160))"
           }
         }
       }

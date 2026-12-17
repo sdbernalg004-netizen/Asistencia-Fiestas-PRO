@@ -47,6 +47,23 @@ function normalizeHex(hex) {
     return /^[0-9a-fA-F]{6}$/.test(clean) ? "#" + clean.toUpperCase() : "#DE6443";
 }
 
+function escapeHtml(str) {
+    return String(str === null || str === undefined ? "" : str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function isSafeImageLogoUrl(url) {
+    if (!url || typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) return true;
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) return true;
+    return false;
+}
+
 function hexToRgb(hex) {
     const n = normalizeHex(hex).slice(1);
     return {
@@ -190,15 +207,16 @@ function applyEventBranding(meta) {
     if (meta.deadline) {
         rsvpClosed = isDeadlinePassed(meta.deadline);
         const banner = document.getElementById("rsvp-deadline-banner");
+        const safeDeadline = escapeHtml(meta.deadline);
         if (banner) {
             banner.innerHTML = rsvpClosed
-                ? `<i class="ti ti-lock"></i> El periodo de confirmación cerró el <strong>${meta.deadline}</strong>.`
-                : `<i class="ti ti-calendar-time"></i> Fecha límite para confirmar asistencia: <strong>${meta.deadline}</strong>`;
+                ? `<i class="ti ti-lock"></i> El periodo de confirmación cerró el <strong>${safeDeadline}</strong>.`
+                : `<i class="ti ti-calendar-time"></i> Fecha límite para confirmar asistencia: <strong>${safeDeadline}</strong>`;
             banner.classList.remove("hidden");
         }
     }
 
-    if (meta.logo) {
+    if (meta.logo && isSafeImageLogoUrl(meta.logo)) {
         const logoEl = document.getElementById("rsvp-event-logo");
         logoEl.src = meta.logo;
         logoEl.classList.remove("hidden");
@@ -432,7 +450,7 @@ async function sendGuestEmailBackup(emailAddr, restriccionStr) {
         if (data && data.success) {
             const noteEl = document.getElementById("rsvp-email-sent-note");
             if (noteEl) {
-                noteEl.innerHTML = `<i class="ti ti-mail-check"></i> Enviamos una copia de respaldo de tu confirmación y enlace QR a <strong>${emailAddr}</strong>.`;
+                noteEl.innerHTML = `<i class="ti ti-mail-check"></i> Enviamos una copia de respaldo de tu confirmación y enlace QR a <strong>${escapeHtml(emailAddr)}</strong>.`;
                 noteEl.classList.remove("hidden");
             }
         }

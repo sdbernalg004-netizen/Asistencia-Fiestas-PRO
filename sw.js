@@ -1,11 +1,11 @@
-const CACHE_NAME = 'qr-attendance-pro-cache-v10';
+const CACHE_NAME = 'qr-attendance-pro-cache-v10-1';
 const ASSETS = [
   './',
   './index.html',
   './rsvp.html',
-  './styles.css?v=10.0',
-  './app.js?v=10.0',
-  './rsvp.js?v=10.0',
+  './styles.css?v=10.1',
+  './app.js?v=10.1',
+  './rsvp.js?v=10.1',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
